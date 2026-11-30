@@ -1,6 +1,7 @@
 # Generated experiment output
 /experiment_artifacts/
 /experiments_artifacts/
+/reports/
 
 # Local environment variables and secrets
 .env

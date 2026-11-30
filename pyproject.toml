@@ -2,4 +2,34 @@
 name = "auto-analyzer"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "httpx==0.28.1",
+    "pydantic==2.13.4",
+    "python-dotenv==1.2.1",
+]
+
+[project.scripts]
+auto-analyzer = "auto_analyzer.__main__:main"
+
+[tool.uv]
+package = true
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["auto_analyzer"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.0.3",
+]
+ragas = [
+    "ragas @ git+https://github.com/opendatahub-io/ragas.git@298b68274234c060deacab3cf5fb52aa3a20e885",
+    "langchain-community<0.4.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
