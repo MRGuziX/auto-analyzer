@@ -41,6 +41,13 @@ def test_default_ragas_completion_cap_is_bounded(tmp_path, monkeypatch):
     assert load_settings(path).ragas_max_tokens == 2000
 
 
+def test_default_ragas_retries_are_bounded(tmp_path, monkeypatch):
+    monkeypatch.delenv("RAGAS_RETRIES", raising=False)
+    path = tmp_path / ".env"
+    path.write_text("MAAS_BASE_URL=https://maas.example\nAUTORAG_GENERATION_MODELS=a\n")
+    assert load_settings(path).ragas_retries == 3
+
+
 def test_multiple_generation_models_require_explicit_selection(tmp_path, monkeypatch):
     monkeypatch.delenv("ANALYZER_MODEL", raising=False)
     path = tmp_path / ".env"

@@ -63,7 +63,9 @@ endpoint. The configured model does not replace model identities in saved result
 
 For private HTTPS certificates, set `SSL_CERT_FILE` to your CA bundle. Optional
 limits in `.env.example` control request timeout, completion tokens, and prompt
-characters. Qwen3 model IDs default to
+characters. `RAGAS_RETRIES` controls bounded retries for transient Ragas judge
+connection failures (0-5; the OpenAI client uses short backoff between attempts).
+Qwen3 model IDs default to
 `chat_template_kwargs.enable_thinking=false` to avoid spending the report budget
 on hidden reasoning. Set `ANALYZER_ENABLE_THINKING=true` to enable it explicitly.
 Other models omit this option unless configured. This uses the

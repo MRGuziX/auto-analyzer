@@ -19,9 +19,20 @@ def validate_analysis(analysis: Analysis, facts: RunFacts, bundle: Bundle,
     known = {fact.id for fact in facts.facts} | (
         example_ids if example_ids is not None else {example.id for example in facts.examples}
     )
+    if facts.ragas is not None:
+        known.update(result.example_id for result in facts.ragas.results)
+    invalid_refs = [
+        ref
+        for item in [*analysis.what_worked, *analysis.needs_attention, *analysis.next_experiments]
+        for ref in item.refs if ref not in known
+    ]
+    if invalid_refs:
+        raise ReportError(
+            "Finding/action references contain IDs not supplied in the prompt: " + ", ".join(invalid_refs)
+        )
     for item in [*analysis.what_worked, *analysis.needs_attention, *analysis.next_experiments]:
-        if any(ref not in known for ref in item.refs):
-            raise ReportError("Every finding/action must reference fact or example IDs supplied in the prompt")
+        if not item.refs:
+            continue
     candidates = {candidate.name: candidate for candidate in facts.candidates}
     for change in analysis.next_experiments:
         if change.action != "compare_parameter":

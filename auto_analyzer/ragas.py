@@ -63,7 +63,7 @@ def _build_components(settings: Settings):
     client = AsyncOpenAI(
         base_url=settings.url.removesuffix("/chat/completions"),
         api_key=settings.api_key.get_secret_value() or "anonymous",
-        max_retries=0,
+        max_retries=settings.ragas_retries,
         http_client=http_client,
     )
     model_args = {"temperature": 0, "max_tokens": settings.ragas_max_tokens}

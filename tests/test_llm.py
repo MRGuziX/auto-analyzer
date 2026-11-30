@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -59,9 +60,18 @@ def test_invalid_output_cannot_retry_forever(bundle_facts):
         calls.append(request)
         return httpx.Response(200, json=envelope({"not": "a report"}))
 
-    with pytest.raises(LLMError, match="after one repair"):
+    with pytest.raises(LLMError, match="after one repair.*validation errors") as exc:
         explain(facts, bundle, settings(), httpx.MockTransport(handle))
     assert len(calls) == 2
+    assert "extra_forbidden" in str(exc.value)
+
+
+def test_prompt_uses_real_payload_names_and_no_copyable_example_ids():
+    prompt = Path("auto_analyzer/prompt.txt").read_text()
+    assert "benchmark_summary" not in prompt
+    assert "`benchmark` is a deterministic quality profile" in prompt
+    assert "example:4b3963c8484cf132f9bb:8" not in prompt
+    assert "example:2b1fc2dff7cfe1228ab9:8" not in prompt
 
 
 def test_endpoint_failure_is_explicit_and_does_not_echo_response(bundle_facts):

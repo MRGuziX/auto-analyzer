@@ -21,6 +21,7 @@ class Settings(BaseModel):
     timeout: float = 120
     max_tokens: int = 1200
     ragas_max_tokens: int = 2000
+    ragas_retries: int = 3
     max_prompt_chars: int = 32000
     ca_file: str | None = None
     enable_thinking: bool | None = None
@@ -64,9 +65,11 @@ def load_settings(env_file: Path) -> Settings:
         timeout = float(get("ANALYZER_TIMEOUT_SECONDS", "120"))
         max_tokens = int(get("ANALYZER_MAX_TOKENS", "1200"))
         ragas_max_tokens = int(get("RAGAS_MAX_TOKENS", "2000"))
+        ragas_retries = int(get("RAGAS_RETRIES", "3"))
         max_chars = int(get("ANALYZER_MAX_PROMPT_CHARS", "32000"))
         if (not math.isfinite(timeout) or timeout <= 0 or max_tokens <= 0
-                or ragas_max_tokens <= 0 or max_chars < 4000):
+                or ragas_max_tokens <= 0 or not 0 <= ragas_retries <= 5
+                or max_chars < 4000):
             raise ValueError
     except ValueError as exc:
         raise ConfigurationError("Request limits must be positive; prompt budget must be at least 4000 characters") from exc
@@ -79,7 +82,7 @@ def load_settings(env_file: Path) -> Settings:
     return Settings(
         url=completion_url(base), model=model, api_key=SecretStr(get("MAAS_API_KEY")),
         timeout=timeout, max_tokens=max_tokens, ragas_max_tokens=ragas_max_tokens,
-        max_prompt_chars=max_chars,
+        ragas_retries=ragas_retries, max_prompt_chars=max_chars,
         ca_file=get("SSL_CERT_FILE") or None,
         # Qwen3 otherwise uses its server's thinking default, which can delay a short report.
         enable_thinking=(False if model.rsplit("/", 1)[-1].lower().startswith("qwen3") else None)

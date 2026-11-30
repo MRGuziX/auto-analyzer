@@ -280,7 +280,9 @@ def explain(facts: RunFacts, bundle: Bundle, settings: Settings,
                 validate_analysis(analysis, facts, bundle, considered)
             except (ValidationError, ReportError) as exc:
                 if attempt:
-                    raise LLMError("Model report failed schema/evidence validation after one repair attempt") from None
+                    raise LLMError(
+                        "Model report failed schema/evidence validation after one repair attempt: "
+                        f"{str(exc)[:1100]}") from None
                 errors = (str([(e["loc"], e["type"]) for e in exc.errors(include_input=False, include_context=False)])
                           if isinstance(exc, ValidationError) else str(exc))
                 messages.append({"role": "user", "content": "Return a corrected JSON report using the original schema and evidence. "

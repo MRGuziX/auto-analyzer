@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from auto_analyzer.report import ReportError, render_markdown, validate_analysis
-from auto_analyzer.schemas import Analysis
+from auto_analyzer.schemas import Analysis, RagasEvaluation, RagasMetricResult
 
 
 def test_valid_report_resolves_all_evidence(bundle_facts, analysis_data, tmp_path):
@@ -31,8 +31,22 @@ def test_analysis_schema_requires_one_finding_per_section(analysis_data):
 def test_unknown_reference_is_rejected(bundle_facts, analysis_data):
     bundle, facts = bundle_facts
     analysis_data["needs_attention"][0]["refs"] = ["invented-id"]
-    with pytest.raises(ReportError, match="reference"):
+    with pytest.raises(ReportError, match="reference") as exc:
         validate_analysis(Analysis.model_validate(analysis_data), facts, bundle)
+    assert "invented-id" in str(exc.value)
+
+
+def test_ragas_example_ids_are_valid_prompt_references(bundle_facts, analysis_data):
+    bundle, facts = bundle_facts
+    example_id = facts.examples[0].id
+    facts.ragas = RagasEvaluation(
+        source="opendatahub-io/ragas", version="test", model="test-model",
+        metrics=["faithfulness"], sample_limit=1, elapsed_seconds=0,
+        results=[RagasMetricResult(metric="faithfulness", example_id=example_id,
+                                   candidate="alpha", score=1.0)],
+    )
+    analysis_data["what_worked"][0]["refs"] = [example_id]
+    validate_analysis(Analysis.model_validate(analysis_data), facts, bundle, set())
 
 
 @pytest.mark.parametrize("candidate,values", [("invented", [128, 512]), ("alpha", [128, 9999])])
