@@ -70,6 +70,21 @@ def test_inconsistent_objective_mean_does_not_select_winner(run_dir):
     assert any("objective mean is inconsistent" in note for note in facts.limitations)
 
 
+def test_independently_rounded_unitxt_scores_still_rank(run_dir):
+    directory = next(run_dir.glob("**/alpha/pattern.json")).parent
+    pattern = json.loads((directory / "pattern.json").read_text())
+    pattern["evaluation"]["metrics"][0]["scores"]["mean"] = 0.6001
+    (directory / "pattern.json").write_text(json.dumps(pattern))
+    rows = json.loads((directory / "evaluation_results.json").read_text())
+    rows.append(dict(rows[0], question="Third case", metrics=[dict(m) for m in rows[0]["metrics"]]))
+    for row, score in zip(rows, (0.6, 0.6, 0.6001), strict=True):
+        row["metrics"][0]["score"] = score
+    (directory / "evaluation_results.json").write_text(json.dumps(rows))
+    facts = compute_facts(load_bundle(run_dir))
+    assert next(c for c in facts.candidates if c.name == "alpha").objective_score == 0.6001
+    assert not any("alpha excluded" in note for note in facts.limitations)
+
+
 @pytest.mark.parametrize("change", ["missing", "different", "unknown_direction"])
 def test_ambiguous_or_unsupported_objectives_fail_explicitly(run_dir, change):
     path = next(run_dir.glob("**/alpha/pattern.json"))

@@ -1,0 +1,302 @@
+[
+  {
+    "question": "Why did the U.S. Navy adopt OpenShift Virtualization, and what infrastructure does it use?",
+    "correct_answers": [
+      "The U.S. Navy adopted Red Hat OpenShift Virtualization to reduce costs and complexity, move away from VMware and Nutanix, and support both virtual machines and containers. It runs the platform on Dell PowerFlex infrastructure.",
+      "The Navy selected OpenShift Virtualization on Dell PowerFlex as a cost-effective, scalable, hybrid-cloud-ready replacement for traditional virtualization. The platform supports VM and container workloads while preserving control, security, and operational efficiency."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "Why is dataset versioning important for reproducible MLflow models?",
+    "correct_answers": [
+      "Dataset versioning is necessary because unversioned data can change silently and produce unpredictable results. Tracking datasets improves reproducibility, validation, collaboration, and scaling in MLflow or Kubeflow environments.",
+      "Without dataset versioning, hidden data changes can break MLflow experiments. A versioning workflow records the datasets used in experiments so teams can reproduce results, validate changes, collaborate, and scale reliably."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "What Ansible 2.21 features were discussed in the Ansible Core 2026 session?",
+    "correct_answers": [
+      "Ansible 2.21 features discussed include register projections, third-party fact-injection plug-ins, post-quantum cryptography improvements for vault and rpm_key, conditional deprecation warnings, and Windows connection, PSRP, and PowerShell 7 improvements.",
+      "The session previewed register projections, third-party fact injection plug-ins, stronger post-quantum cryptography for Ansible vault and rpm_key, backported conditional deprecation warnings, and Windows improvements for connection resiliency, PSRP performance, and PowerShell 7."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How does CAE combine virtualization, AI, and automation across hybrid clouds?",
+    "correct_answers": [
+      "CAE uses OpenShift Virtualization to run VM, AI, and containerized workloads on one platform; ROSA and Azure Red Hat OpenShift provide a consistent managed foundation; and OpenShift AI plus Ansible Automation Platform streamline operations and lifecycle management.",
+      "CAE's hybrid architecture places traditional VMs, AI, and containers on OpenShift Virtualization, spans multiple managed clouds with ROSA and Azure Red Hat OpenShift, and uses OpenShift AI and Ansible to automate operations and accelerate innovation."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "What capabilities does the OpenShift Virtualization modernization lab cover?",
+    "correct_answers": [
+      "The lab covers AI-powered VM insights from the OpenShift intelligent assistant, VM integration into OpenShift Service Mesh, GitOps and Argo CD VM lifecycle automation, Developer Hub self-service VM provisioning, and hybrid-cloud cost, scalability, and reliability extensions.",
+      "Attendees learn to unify VMs and containers with OpenShift Virtualization through AI-assisted troubleshooting, service-mesh integration, declarative GitOps lifecycle automation, developer self-service provisioning, and hybrid-cloud scalability."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260512.md"
+    ]
+  },
+  {
+    "question": "How is Safaricom modernizing its infrastructure for M-PESA and future AI services?",
+    "correct_answers": [
+      "Safaricom used Red Hat OpenShift to modernize M-PESA's infrastructure, improve scalability, and maintain compliance across a hybrid cloud. It plans to use OpenShift AI for predictive network optimization, fraud detection, and AI-led customer experiences.",
+      "To support M-PESA and Africa's digital-services shift, Safaricom built a more reliable, scalable, compliant hybrid-cloud foundation on OpenShift and intends to apply OpenShift AI to network optimization, intelligent fraud detection, and customer experience."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260512.md"
+    ]
+  },
+  {
+    "question": "What is Project Hummingbird designed to improve in container security?",
+    "correct_answers": [
+      "Project Hummingbird creates ultra-minimal, hardened, distroless images for selected languages, frameworks, and application components. It reduces attack surface, approaches a near-zero CVE count in base images, improves performance, and supports production-scale deployment.",
+      "Project Hummingbird is Red Hat's initiative to package application dependencies in minimal hardened distroless images, lowering CVE exposure and image size while providing production-ready use cases and integration guidance."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260512.md"
+    ]
+  },
+  {
+    "question": "How did WWT use Ansible Automation Platform to build an automation factory?",
+    "correct_answers": [
+      "WWT used Ansible Automation Platform as the foundation for a scalable automation factory that prioritizes high-impact use cases, uses a scalable architecture, follows operational best practices, measures business impact, and sustains an automation-first culture.",
+      "WWT transformed automation into repeatable production workflows and a business asset by combining Ansible Automation Platform with a clear strategy, delivery model, scalable architecture, prioritized use cases, and measurable outcomes."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260512.md"
+    ]
+  },
+  {
+    "question": "How can AI agents improve RHEL patch management with Red Hat Satellite?",
+    "correct_answers": [
+      "AI agents can use Satellite and Red Hat Lightspeed data to predict patch risk, prioritize errata by business impact, optimize maintenance windows, and autonomously remediate failures by analyzing logs and generating corrective actions.",
+      "An LLM and predictive-analytics agent can turn Satellite patching from a manual, reactive process into proactive, intent-driven automation with risk assessment, intelligent prioritization, self-optimizing scheduling, and autonomous failure remediation."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260513.md"
+    ]
+  },
+  {
+    "question": "How has Publix integrated automation at the retail edge?",
+    "correct_answers": [
+      "Publix standardized deployments, configuration management, and remediation across thousands of store systems and backend environments. A centralized automation platform now manages edge clusters, point-of-sale terminals, payment devices, and databases with GitOps delivery, visibility, and automated recovery.",
+      "Publix uses an enterprise automation platform as a central orchestrator for retail edge clusters and physical endpoints, including point-of-sale and payment systems. Declarative workflows provide compliance, resilience, visibility, and fixes measured in hours rather than months."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260513.md"
+    ]
+  },
+  {
+    "question": "How did Amadeus standardize container development for more than 2,000 developers?",
+    "correct_answers": [
+      "Amadeus standardized on Podman and Podman Desktop for more than 2,000 developers after nine years of Kubernetes environment iterations. Podman Desktop simplified workflows, sped onboarding, and eased the path from laptop environments to OpenShift.",
+      "Amadeus adopted Podman Desktop as its standard container-development environment for over 2,000 developers. It provides a laptop-based environment that resembles production and improves onboarding and migration to OpenShift."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260513.md"
+    ]
+  },
+  {
+    "question": "How did Yapi Kredi unify predictive and generative AI?",
+    "correct_answers": [
+      "Yapi Kredi migrated Spark workloads, including fraud detection with transaction and application monitoring, from legacy Cloudera to OpenShift. More than 80 data scientists and engineers now use a self-service OpenShift AI environment for predictive models, RAG, and agentic AI.",
+      "Yapi Kredi centralized AI data, training, and deployment on OpenShift AI with NVIDIA-backed clusters. This supports over 80 practitioners across predictive AI, RAG, and agentic AI while improving detection accuracy, false positives, deployment cycles, risk management, and customer trust."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260513.md"
+    ]
+  },
+  {
+    "question": "How does SiriusXM use OpenShift Virtualization for audio workloads?",
+    "correct_answers": [
+      "SiriusXM uses OpenShift Virtualization for near-real-time radio and podcast production, recording, and delivery workloads. The work includes a support plan, storage optimization, network tuning for availability and density, and quality control.",
+      "SiriusXM adopted OpenShift Virtualization to support low-latency audio workloads while focusing on innovation. Its migration covers architecture, VM optimization, storage, network fine-tuning, workload density, availability, and quality control."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "How did ALSAC improve developer experience for St. Jude fundraising?",
+    "correct_answers": [
+      "ALSAC worked with Red Hat Consulting on developer-experience workshops to identify bottlenecks. It improved the inner loop with AI code assistants and consistent one-click workspaces, then embedded with pilot teams to improve workflows and DORA metrics.",
+      "For St. Jude's fundraising organization, ALSAC built a developer-first platform by finding high-priority obstacles, adding AI code assistants and augmented one-click workspaces, and using embedded pair-programming and process improvements to improve DevOps metrics."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "What scale and timeline did State Farm achieve in its migration to ROSA?",
+    "correct_answers": [
+      "State Farm migrated 1,400 applications from Pivotal Cloud Foundry to Red Hat OpenShift Service on AWS in less than 10 months, supporting faster cloud movement, lower cloud operating costs, and a better security posture.",
+      "State Farm completed a sub-10-month migration of 1,400 applications to ROSA. The program used a migration blueprint, managed accountability and timing, addressed data latency, scaling, and failover testing, and added failover and disaster-recovery patterns."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "What results did Bahia's PRODEB achieve with OpenShift and OpenShift AI?",
+    "correct_answers": [
+      "PRODEB migrated ba.gov.br to a unified hub and microservices on OpenShift, consolidating more than 460 services for 14 million citizens and 6.5 million registered users. It cut infrastructure costs by 60%, saved US$2 million over five years, and added a local LLM platform for a citizen chatbot.",
+      "Bahia's IT organization used OpenShift to simplify access to 460+ services for 14 million citizens, reducing costs by 60% and saving US$2 million over five years. OpenShift AI now runs LLMs locally for data sovereignty and a conversational citizen experience with ingestion, refinement, and monitoring."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "What challenges did BBVA face when expanding multilingual RAG, and what improvements were discussed?",
+    "correct_answers": [
+      "BBVA expanded an English RAG proof of concept to a larger multilingual internal-wiki knowledgebase for production. The work addressed embedding models, LLMs, and chunking strategies, and discussed agentic RAG, moving from promptfoo to RAGAS, GPU-as-a-Service, and llm-d efficiency testing on OpenShift AI.",
+      "BBVA built an internal multilingual RAG chatbot covering applications, systems, and best practices. It improved the system with Red Hat AI Enterprise by exploring agentic RAG, RAGAS evaluation, GPU-as-a-Service, and llm-d capabilities."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "How does AMD AIM support enterprise inference orchestration?",
+    "correct_answers": [
+      "AMD Inference Microservices is a Kubernetes-native inference approach integrated with Red Hat AI Inference Server, OpenShift, and OpenShift AI. AIM Profiles standardize service lifecycles, while OpenShift scheduling, GPU operators, scaling policies, ROCm, and vLLM support multi-model and multi-GPU deployment.",
+      "AIM helps enterprises deploy LLM and generative-AI workloads on Red Hat AI Inference Server with AMD Instinct GPUs. It standardizes inference lifecycles, uses OpenShift orchestration, integrates OpenShift AI pipelines, and optimizes performance and ROI across multi-tenant clusters."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "How does T-Mobile manage its multicluster OpenShift fleet with GitOps?",
+    "correct_answers": [
+      "T-Mobile uses Red Hat Advanced Cluster Management as the central control plane and OpenShift GitOps with Argo CD as the declarative execution engine for a distributed bare-metal OpenShift fleet. Git is the source of truth for provisioning, bootstrap, continuous lifecycle management, compliance, and auditable infrastructure as code.",
+      "T-Mobile's unified automation strategy spans Day 0 bare-metal hub provisioning, Day 1 operator bootstrap, and Day 2 GitOps and ACM governance. It supports VNFs, CNFs, and mission-critical IT workloads with one auditable IaC repository."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "How does the production ML session recommend building scalable training pipelines on Red Hat AI?",
+    "correct_answers": [
+      "The session recommends production-ready ML pipelines on OpenShift AI using PyTorch Distributed and Kubeflow Trainer for distributed training, Apache Spark for large-scale preprocessing and feature engineering, Feast to eliminate train-serve skew, and Slurm for fine-grained GPU and HPC-style batch scheduling.",
+      "On Red Hat AI, scalable ML infrastructure combines distributed PyTorch training with Kubeflow Trainer, Spark data processing and feature engineering, Feast feature serving, and Slurm orchestration. These reusable MLOps patterns support workloads such as fraud detection, recommendations, predictive maintenance, and forecasting."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  },
+  {
+    "question": "How did Swift automate thousands of Ansible Playbook upgrades while maintaining compliance?",
+    "correct_answers": [
+      "Swift used Red Hat Ansible Automation Platform with Steampunk Spotter to upgrade thousands of playbooks from Ansible 2.9 to 2.16. The automated framework replaced a multi-year manual migration with compliant playbook delivery in months and safely expanded use of community collections.",
+      "Swift automated a large-scale move from Ansible 2.9 to 2.16 using Ansible Automation Platform and Steampunk Spotter. The approach reduced migration risk, proved compliance to auditors, and created a scalable continuous modernization framework."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How did Swift reduce Kubernetes security alert fatigue with Red Hat Advanced Cluster Security?",
+    "correct_answers": [
+      "Swift deployed Red Hat Advanced Cluster Security with GitOps across multi-datacenter disconnected environments. CI/CD pipelines scanned workloads at build time, runtime policies enforced compliance before production, and Splunk and ServiceNow integrations correlated and filtered alerts to reduce noise.",
+      "Swift used GitOps-managed Red Hat Advanced Cluster Security to automate policy enforcement, vulnerability remediation, build-time CVE scanning, and runtime checks. Contextual filtering, low-risk CVE suppression, and time-bound exceptions helped developers focus on genuine risks."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "What AI techniques does RamaLama help developers prototype?",
+    "correct_answers": [
+      "RamaLama is a Red Hat-founded community project that makes it easier to start with modern AI techniques such as retrieval-augmented generation, Model Context Protocol, and multimodal models.",
+      "RamaLama helps developers try complex AI application approaches, including RAG, MCP, and multimodal models, so they can accelerate AI development."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How do DNF manifests support reproducible Red Hat Enterprise Linux package management?",
+    "correct_answers": [
+      "DNF manifests provide a declarative interface for package management: users write an input file describing repositories and packages, resolve it to a lockfile, and rebuild the same system repeatedly without package drift.",
+      "DNF manifests make RHEL package sets declarative and reproducible. An input file and generated lockfile can define consistent package sets across development, staging, and production."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "What LLM inference telemetry does llm-d expose for observability?",
+    "correct_answers": [
+      "llm-d exposes Prometheus and OpenTelemetry metrics across gateways, schedulers, routers, and vLLM instances. These metrics support AI-specific SLIs and SLOs such as time to first token, KV-cache hit rate, routing latency, and GPU utilization.",
+      "llm-d provides telemetry and tracing for distributed LLM inference, including token-level performance, KV-cache utilization, routing efficiency, and model-parallel communication. It integrates these signals into enterprise observability and SRE workflows."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How does Red Hat AI Factory with NVIDIA support production AI platforms?",
+    "correct_answers": [
+      "Red Hat AI Factory with NVIDIA combines Red Hat AI Enterprise operational consistency with NVIDIA GPU-optimized frameworks so partners can build repeatable production AI platforms across hybrid, multi-cloud, and disconnected environments.",
+      "The Red Hat AI Factory with NVIDIA architecture helps partners design and operate production-ready AI solutions without proprietary lock-in by pairing Red Hat's operational consistency with NVIDIA GPU-optimized frameworks."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How does the zero-trust AI architecture protect agentic AI workloads?",
+    "correct_answers": [
+      "The architecture gives every agentic AI workload and supporting service a cryptographic SPIRE identity through SPIFFE/SPIRE, signs models and configuration artifacts, records provenance with sigstore model transparency, and uses Red Hat Advanced Cluster Security to enforce runtime and supply-chain policies.",
+      "Zero-trust AI protects agents, models, frameworks, and MCP orchestration against prompt injection and poisoning by verifying workload identities, requiring signed artifacts, preserving lineage, and allowing only attested workloads to execute."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How does the CPU inference session evaluate whether vLLM can run effectively without GPUs?",
+    "correct_answers": [
+      "The session combines GuideLLM, vLLM, Podman, and Ansible to build a reproducible containerized benchmarking framework for Intel Xeon and AMD EPYC platforms. It runs scalability and concurrent-load sweeps and analyzes time to first token, P95 latency, and throughput.",
+      "CPU inference viability is tested with an automated Ansible-orchestrated vLLM environment using GuideLLM. Concurrent load and scalability tests measure TTFT, P95 latency, and throughput so teams can make data-informed CPU infrastructure decisions."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260511.md"
+    ]
+  },
+  {
+    "question": "How did Airbus Helicopters build multi-tenant access to production AI models?",
+    "correct_answers": [
+      "After adopting Red Hat OpenShift in 2022, Airbus Helicopters used Red Hat OpenShift AI in 2024 to build LLM-as-a-Service. The platform provides multi-tenant model access with intelligent routing, dynamic batching, model caching, smart GPU scheduling, A/B testing, provider failover, guardrails, monitoring, and cost controls.",
+      "Airbus Helicopters created an LLMaaS platform on OpenShift AI for engineering and data science teams. It balances performance, cost, and reliability through multi-model orchestration, GPU optimization, model switching, governance, and use cases such as technical documentation analysis and maintenance report generation."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260513.md"
+    ]
+  },
+  {
+    "question": "What outcomes does the Telenor AI Factory architecture target?",
+    "correct_answers": [
+      "Telenor AI Factory uses a Red Hat OpenShift AI architecture built for an NVIDIA-compliant AI factory. It targets data sovereignty, national compliance, security, strong multi-tenancy, cost-aware resource quotas, high performance, Model-as-a-Service, optimized MLOps, and consumer workflows.",
+      "The architecture turns static, isolated GPUs into a flexible, profitable, and compliant AI factory for Nordic and broader European demand, combining GPU-as-a-Service and Model-as-a-Service with production-grade MLOps."
+    ],
+    "correct_answer_document_keys": [
+      "datasets/rag/rh_summit/documents/rh_summit_2026_20260514.md"
+    ]
+  }
+]

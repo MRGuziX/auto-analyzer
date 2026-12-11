@@ -24,7 +24,18 @@ def _write(path: Path, value):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Explain a local AutoRAG artifact export.")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["tune"]:
+        from .tune import main as tune_main
+        return tune_main(argv[1:])
+    if argv[:1] == ["improve"]:
+        from .improve import main as improve_main
+        return improve_main(argv[1:])
+    if argv[:1] == ["holdout"]:
+        from .holdout import main as holdout_main
+        return holdout_main(argv[1:])
+    parser = argparse.ArgumentParser(description="Explain a local AutoRAG artifact export.",
+                                     epilog="Run auto-analyzer tune --help to test changes on the winning pattern.")
     parser.add_argument("--artifacts", type=Path,
                         help="Directory containing one exported AutoRAG run; defaults to ANALYZER_ARTIFACTS")
     parser.add_argument("--output", type=Path,

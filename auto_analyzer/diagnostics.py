@@ -306,13 +306,18 @@ def compute_facts(bundle: Bundle) -> RunFacts:
     for candidate in bundle.candidates:
         pattern = candidate.pattern
         metrics = []
+        objective_consistent = None
         for index, aggregate in enumerate(pattern.evaluation.metrics):
             key = aggregate.name, aggregate.evaluator
             values = [metric_value(e, key) for e in candidate.examples]
             valid = [value for value in values if value is not None]
             recomputed = mean(valid) if valid else None
             recorded = aggregate.scores.mean
-            consistent = None if recorded is None or recomputed is None else abs(recorded - recomputed) <= 0.000051
+            # AI4RAG rounds the aggregate and the individual scores independently
+            # to four decimal places. Each rounding can contribute half a unit.
+            consistent = None if recorded is None or recomputed is None else abs(recorded - recomputed) <= 1e-4 + 1e-12
+            if key == objective:
+                objective_consistent = consistent
             metrics.append(MetricSummary(
                 name=key[0], evaluator=key[1], mean=recorded, recomputed_mean=recomputed,
                 valid_count=len(valid), total_count=len(values),
@@ -336,7 +341,7 @@ def compute_facts(bundle: Bundle) -> RunFacts:
                                   or objective_summary.valid_count == 0):
             score = None
             limitations.append(f"{pattern.name} excluded from ranking because objective scores are incomplete.")
-        if objective_summary and score is not None and abs(score - objective_summary.recomputed_mean) > 0.000051:
+        if score is not None and objective_consistent is False:
             score = None
             limitations.append(f"{pattern.name} excluded from ranking because its objective mean is inconsistent.")
         settings = {section: pattern.settings[section] for section in SETTING_SECTIONS
