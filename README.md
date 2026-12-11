@@ -441,13 +441,3 @@ uv lock --check
 
 Tests use synthetic artifact exports and mocked HTTP/Ragas calls. They do not
 require credentials or live experiment data.
-
-
-
-
-to do:
-pula pytan ktora nie ma uddzialu w zadnym z runow i ktory run byl lepszy
-1 run i bazowe pytania
-potem ewaluacja tego
-2 run
-i potem sprawdzenie tego pytaniami ktore nie braly udzialu w zadnym z tych runow
