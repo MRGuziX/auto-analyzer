@@ -55,7 +55,8 @@ def write_leaderboard(output, bundle, facts, winner, report):
         lines.append(f"<p>Fresh {escape(winner.pattern.name)} · "
                      f"{board['fresh_parent'][facts.objective]:.4f}</p>")
     if board["selected"]:
-        lines.append(f"<p>Returned pattern · {escape(board['selected'])}</p>")
+        label = "Provisional candidate" if report.get("kit") == "provisional-starter_kit.zip" else "Returned pattern"
+        lines.append(f"<p>{label} · {escape(board['selected'])}</p>")
     for name, result in validation.items():
         lines.append(f"<p>{escape(name)} · fresh validation delta {result['delta'][facts.objective]:+.4f}</p>")
     (output / "leaderboard.html").write_text("\n".join(lines) + "</html>\n")

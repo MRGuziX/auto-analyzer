@@ -1,0 +1,9 @@
+**
+!auto_analyzer/
+!auto_analyzer/*.py
+!components/
+!components/optimizer/
+!components/optimizer/Containerfile
+!components/optimizer/launcher.py
+!components/optimizer/worker.py
+!components/optimizer/kfp_artifacts.py

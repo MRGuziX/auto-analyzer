@@ -52,11 +52,12 @@ def pack(root, validation, destination, trial=None):
             archive.add(Path(validation).resolve(), arcname="validation.json", recursive=False)
 
 
-def build(oc):
+def build(oc, base_image=None):
     name = "auto-analyzer-optimizer"
     with TemporaryDirectory() as temp:
         context = Path(temp)
-        for pattern in ("auto_analyzer/*.py", "components/optimizer/launcher.py", "components/optimizer/worker.py"):
+        for pattern in ("auto_analyzer/*.py", "components/optimizer/launcher.py", "components/optimizer/worker.py",
+                        "components/optimizer/kfp_artifacts.py"):
             for path in REPO.glob(pattern):
                 target = context / path.relative_to(REPO)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -64,7 +65,8 @@ def build(oc):
         shutil.copyfile(REPO / "components/optimizer/Containerfile", context / "Dockerfile")
         if not oc("get", "bc", name, "--ignore-not-found", "-o", "name", capture_output=True).stdout.strip():
             oc("new-build", "--binary", "--strategy=docker", "--name", name)
-        oc("start-build", name, "--from-dir", temp, "--follow", "--wait")
+        build_args = [f"--build-arg=BASE_IMAGE={base_image}"] if base_image else []
+        oc("start-build", name, "--from-dir", temp, "--follow", "--wait", *build_args)
 
 
 @contextmanager
@@ -124,7 +126,7 @@ def main():
     def oc(*args, **kwargs):
         return subprocess.run(["oc", "--context", context, "-n", project, *args], check=True, **kwargs)
     if args.action == "build":
-        build(oc)
+        build(oc, env.get("ANALYZER_KFP_BASE_IMAGE"))
         return
     image = env.get("ANALYZER_LAUNCHER_IMAGE") or (
         f"image-registry.openshift-image-registry.svc:5000/{project}/auto-analyzer-optimizer:latest")

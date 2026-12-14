@@ -60,3 +60,61 @@ def test_sandbox_transport_and_cleanup(tmp_path, worker_exit):
     assert all("private-key" not in str(args) for args in calls)
     assert (files / "results.zip").is_file()
     assert (sandbox / "inputs.tar.gz").read_bytes() == (files / "inputs.tar.gz").read_bytes()
+
+
+def test_pipeline_artifacts_feed_the_existing_tuner(tmp_path):
+    import tarfile
+
+    from auto_analyzer.artifacts import load_bundle
+    from auto_analyzer.tuning import read_kit, select_winner
+    from components.optimizer.kfp_artifacts import pack_inputs
+    from test_tune import example_run
+
+    source = tmp_path / "source"
+    kit, _ = example_run(source)
+    discovery = source / "documents-discovery/id"
+    extraction = tmp_path / "extraction"
+    extraction.mkdir()
+    (extraction / "doc.json").write_text("{}")
+    (extraction / "unrelated.json").write_text("{}")
+    stage_map = tmp_path / "map"
+    stage_map.mkdir()
+    (stage_map / "component_stage_map.json").write_text('{"kfp_run_id":"run-id"}')
+    archive = tmp_path / "inputs.tar.gz"
+    pack_inputs(archive, patterns=kit.parents[1] / "rag_patterns", kit=kit, benchmark=discovery / "test_data",
+                documents=discovery / "discovered_documents", extraction=extraction, stage_map=stage_map,
+                search=source / "search-space-preparation/id/search_space_report", validation=tmp_path / "pool.json")
+    with tarfile.open(archive) as stream:
+        stream.extractall(tmp_path / "staged", filter="data")
+    root = tmp_path / "staged/run"
+    bundle = load_bundle(root)
+    _, winner = select_winner(bundle)
+    assert bundle.run_id == "run-id"
+    assert read_kit(bundle, winner)[0].read_bytes() == kit.read_bytes()
+    assert (root / "text-extraction/input/extracted_text/doc.json").is_file()
+    assert not list(root.rglob("unrelated.json"))
+    assert (tmp_path / "staged/validation.json").read_bytes() == (tmp_path / "pool.json").read_bytes()
+
+
+@pytest.mark.parametrize(("name", "decision", "expected"), [
+    ("starter_kit.zip", "original", "Parent"),
+    ("starter_kit.zip", "source-passages", "source-passages"),
+    ("provisional-starter_kit.zip", "source-passages", "Parent"),
+])
+def test_deployable_artifact_contains_the_selected_kit(tmp_path, name, decision, expected):
+    from components.optimizer.kfp_artifacts import publish_results
+
+    parent = tmp_path / "parent.zip"
+    parent.write_bytes(b"original kit")
+    selected = parent.read_bytes() if decision == "original" else b"candidate kit"
+    output = tmp_path / "published/starter_kit.zip"
+    leaderboard = tmp_path / "artifacts/leaderboard"
+    result = tmp_path / "results.zip"
+    with ZipFile(result, "w") as archive:
+        report = dict(kit=name, selected=decision, plan=dict(pattern="Parent"))
+        archive.writestr("tune/report.json", json.dumps(report))
+        archive.writestr("tune/leaderboard.html", "leaderboard")
+        archive.writestr("tune/" + name, selected)
+    assert publish_results(result, parent, output, leaderboard) == expected
+    assert output.read_bytes() == (parent.read_bytes() if expected == "Parent" else selected)
+    assert leaderboard.read_text() == "leaderboard"

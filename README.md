@@ -1,14 +1,46 @@
 # Auto-analyzer POC
 
-Bring a completed AutoRAG export in a local folder. Auto-analyzer selects the
-best pattern by the experiment's objective, tests changes against a fresh run
-of that pattern, and returns a starter kit, leaderboard and per-question scores.
+Auto-analyzer tests whether a change to the winning AutoRAG pattern improves
+the experiment's objective. It can run as the final **Analyze Experiment** task
+in a MaaS/Milvus `speed` pipeline or work from a downloaded experiment.
+
+## How the final pipeline task works
+
+1. **AutoRAG hands off the experiment artifacts.** After optimization, KFP
+   passes the original winning kit, pattern settings and scores, benchmark,
+   search space and extracted documents to the launcher. The launcher creates
+   a temporary OpenShell sandbox and uploads those inputs.
+2. **The sandbox tests up to two changes.** The worker checks the evaluator
+   against the archived scores, then runs the original kit for a fresh baseline.
+   When a retrieved passage ends before a relevant continuation, it can test a
+   source-passage repair first. For other trials it sends the MaaS optimizer a
+   compact JSON summary of weak answers, scores, allowed retrieval depths,
+   the current prompt and earlier trial results. The model can choose a depth,
+   suggest a prompt addition or stop. Each trial starts from the original kit.
+3. **The evaluator scores the answers.** The kit's
+   RAG agent answers each question using the existing collection. The evaluator
+   compares the original and candidate on the same questions. The worker writes
+   `report.md` and `report.json` inside the sandbox as the trials run.
+   The launcher collects the results and deletes the sandbox.
+
+**Which ZIP do I deploy?** Use the final task's `starter_kit` artifact. A
+challenger earns that slot by improving on development and separate validation
+questions. Otherwise it contains the original AutoRAG kit. A development
+winner awaiting validation is available as `provisional-starter_kit.zip`
+inside `analysis_report`. [Measured PatternA example](#summit-kfp-run-with-patterna)
+
+**To run it again**, set `analyze_experiment=true` in KFP or
+`ANALIZE_EXPERIMENT=True` in the `autox-ci` test environment. Each run
+gets a fresh sandbox. The cluster reuses its gateway and service-account
+pull-secret links. On the configured cluster, submit the experiment directly.
+[One-time OpenShift setup](docs/kfp-experiment-step.md#controller-and-router-image-pulls) ·
+[Submit with an optional holdout](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
 
 **To improve your own pattern**, follow the numbered guide from local artifacts
 and `.env` through the OpenShell optimizer, selection decision, image build
 and authenticated API check. [Step-by-step OpenShift guide](docs/optimize-and-deploy.md)
 
-**To use the Summit winner already in this workspace**, start at step 4 with
+**To use the validated Summit PatternD kit already in this workspace**, start at step 4 with
 its collected results. PatternD with source-passage retrieval scored **0.6404**
 on 30 reserved questions against the original's **0.6217**. The reader used
 reconstructed evidence on one of those questions.
@@ -49,6 +81,11 @@ Run 4 includes a worked example and commands for a fresh paired evaluation.
    objective delta on both splits. For the source repair, the questions that
    received a completed passage must also improve on average on each split.
    If the candidate falls short, the user receives the original kit.
+5. In the AutoRAG results UI, a validated promotion adds a final **Post-analysis
+   leaderboard**. Compare the original winner and its upgrade on the same
+   questions, then select **Try this pattern** on the upgraded row to open it
+   in the playground. **Download starter kit** retrieves the promoted ZIP.
+   [Pipeline and dashboard setup](docs/kfp-experiment-step.md#post-analysis-leaderboard)
 
 The artifact reader and tuning loop select the parent, evaluate candidates and
 publish the kit. For a source repair, `source_kit.py` installs the retrieval
@@ -58,6 +95,32 @@ export, runs the optimizer inside OpenShell and collects the outputs.
 [Tuning loop](auto_analyzer/tune.py) · [Kit builder](auto_analyzer/source_kit.py) ·
 [Retrieval adapter](auto_analyzer/source_retriever.py) · [Cluster runner](components/optimizer/cluster.py) ·
 [Metric glossary](POC-README.md#learn-the-metrics-used-in-run4)
+
+## Summit KFP run with PatternA
+
+On December 14, 2026, run `2a240e26-3ebf-41aa-bdbe-81110690046f`
+completed all three analyzer stages after a retry. AutoRAG selected PatternA
+with archived answer correctness of **0.7719**. The analyzer reran PatternA
+on the same ten development questions and used that fresh score for both comparisons.
+
+| Configuration | Answer correctness | Change from fresh PatternA |
+| --- | ---: | ---: |
+| Fresh PatternA, 3 passages | 0.7654 | — |
+| Source-passage repair, 3 passages | 0.7939 | +0.0285 |
+| Original retriever, 5 passages | 0.7225 | −0.0429 |
+
+With source-passage repair, two answers improved and eight tied. Only the
+AgentOps lab answer used a reconstructed passage. Its score rose from 0.3922
+to 0.6275 when the answer included monitoring, tracing, diagnosis and evaluation.
+The vLLM answer also gained 0.0500 without a recorded repair. Retrieving five
+passages led to three regressions and seven ties.
+
+This run had no holdout. The final task published the original PatternA ZIP
+byte-for-byte in its `starter_kit` artifact. The `analysis_report` ZIP contains
+`provisional-starter_kit.zip` for inspecting the repair. To evaluate a candidate
+for deployment on a new run, set `ANALYZER_VALIDATION_KEY` to a previously
+unused benchmark for this corpus in the experiment's test-data bucket.
+[Submit an experiment with validation](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
 
 ## What happened on the Summit export
 
@@ -143,10 +206,15 @@ Rebuild the returned kit's serving image to deploy the new retriever.
 
 ## Research and implementation plan
 
+Choose a trial by checking where a weak answer lost its supporting evidence.
+The research guide describes four candidates, the cheapest comparison for each
+and how a winner must fit the original starter kit's deployment workflow.
+[RAG experiments to try](docs/rag-experiments-to-try.md)
+
 | Order | Experiment and reason | Evidence required |
 | --- | --- | --- |
 | 1. Answer completeness · measured | The bank answer named the products but omitted how they were used, although the passage explained it. We tested a general instruction asking for supported roles and relationships. | One prompt edit, same model and index. The ten-question comparison above rejected this edit for PatternD. The controlled trial is available for other exports. |
-| 2. Passage boundaries · measured | The source-passages trial repairs a matched paragraph using its immediate Docling sibling. The retriever uses the live query and retrieved documents. | The paired comparison above promoted the kit. Next, measure on another export and test additional structures, such as lists nested inside a Docling group, where saved answers show missing evidence. |
+| 2. Passage boundaries · measured | The source-passages trial repairs a matched paragraph using its immediate Docling sibling. The retriever uses the live query and retrieved documents. | PatternD improved on reserved validation questions. PatternA improved on development and still needs a holdout comparison. Test additional structures, such as lists nested inside a Docling group, where saved answers show missing evidence. |
 | 3. Metric audit | The Community Day answer named all five requested projects and scored 0.5517. Unitxt token recall also rewards reference commentary. Review low-scoring answers for requested facts and grounding. | Record cases where the lexical score and a review disagree, along with the original objective and the paired scores. |
 | 4. Optional arXiv lookup | Add a read-only lookup for the optimizer using a generic method topic and date range. Fetch arXiv metadata outside the sandbox and stage cached paper IDs, versions, dates and abstracts alongside the run. | Exercise connected and cached-only runs. Record which paper motivated a supported trial, keep benchmark text out of queries, and apply the same local scoring and validation rules to the edit. |
 
@@ -160,6 +228,10 @@ the API manual describes the proposed metadata lookup.
 [arXiv API manual](https://info.arxiv.org/help/api/user-manual.html)
 
 ## Generate a diagnostic report
+
+For a model-written diagnosis of a downloaded export, use the standalone
+command below. The KFP task runs `auto-analyzer tune --autonomous` directly
+on the experiment artifacts and writes its own trial reports.
 
 ```bash
 uv sync --locked

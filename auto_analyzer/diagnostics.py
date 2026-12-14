@@ -357,7 +357,10 @@ def compute_facts(bundle: Bundle) -> RunFacts:
         if any(n > 1 for n in duplicates.values()):
             limitations.append(f"{pattern.name}: duplicate question/reference tuples excluded from matched comparisons.")
 
-    summaries.sort(key=lambda c: (c.objective_score is None, -(c.objective_score or 0), c.name))
+    # The producer builds the starter kit from its first ranked pattern, including on score ties.
+    ranks = {c.pattern.name: c.pattern.rank for c in bundle.candidates}
+    summaries.sort(key=lambda c: (c.objective_score is None, -(c.objective_score or 0),
+                                  ranks[c.name] is None, ranks[c.name] or 0, c.name))
     ranked = [c for c in summaries if c.objective_score is not None]
     if ranked:
         first = ranked[0]

@@ -315,3 +315,20 @@ def test_proposer_retries_invalid_json_and_sends_only_diagnostic_counts(monkeypa
     assert state["offered_depths"] == [4]
     assert state["weak_cases"][0]["missing_terms_in_passages"] == 1
     assert "private" not in calls[0][1]["content"]
+
+def test_tied_scores_replay_the_producers_rank_one_kit(tmp_path):
+    import shutil
+    from auto_analyzer.artifacts import load_bundle
+    from auto_analyzer.tuning import read_kit, select_winner
+
+    root = tmp_path / "run"
+    kit, _ = example_run(root)
+    winner = kit.parents[1] / "rag_patterns/Winner"
+    other = winner.with_name("AlphabeticallyFirst")
+    shutil.copytree(winner, other)
+    for rank, path in enumerate((winner, other), 1):
+        pattern = path / "pattern.json"
+        put(pattern, dict(json.loads(pattern.read_text()), rank=rank, name=path.name))
+    bundle = load_bundle(root)
+    _, selected = select_winner(bundle)
+    assert read_kit(bundle, selected)[0] == kit

@@ -32,6 +32,7 @@ class Evaluation(InputModel):
 
 
 class Pattern(InputModel):
+    rank: Annotated[StrictInt, Field(ge=1)] | None = None
     name: Text
     template_id: str | None = None
     evaluation: Evaluation

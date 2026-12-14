@@ -1,8 +1,9 @@
 ARG CLI_IMAGE=quay.io/rhoai/odh-openshell-cli-rhel9@sha256:c242e1dda1085687eac1b4fb18d40fe05ee1cbf29d3f9e43152c4714d4b41342
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/python-312
 FROM ${CLI_IMAGE} AS cli
-FROM registry.access.redhat.com/ubi9/python-312
+FROM ${BASE_IMAGE}
 COPY --from=cli /usr/local/bin/openshell /usr/local/bin/openshell
 WORKDIR /opt/optimizer
 COPY auto_analyzer/*.py auto_analyzer/
-COPY components/optimizer/launcher.py components/optimizer/worker.py ./
+COPY components/optimizer/launcher.py components/optimizer/worker.py components/optimizer/kfp_artifacts.py ./
 ENTRYPOINT ["python3", "/opt/optimizer/launcher.py"]

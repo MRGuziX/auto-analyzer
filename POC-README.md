@@ -4,6 +4,8 @@ A user brings a completed AutoRAG run in a local folder such as `experiments_art
 
 For commands to run the optimizer, select the validated kit, deploy its image and test the serving endpoint, follow the [step-by-step OpenShift guide](docs/optimize-and-deploy.md).
 
+The analyzer can also run as the final step of the AutoRAG experiment. In the Summit PatternA run, source-passage repair raised answer correctness from **0.7654 to 0.7939** on ten development questions. With no holdout supplied, the final task published the original PatternA kit and included the provisional candidate in the analysis report. [Paired scores and kit selection](README.md#summit-kfp-run-with-patterna)
+
 ## Read one failure before changing anything
 
 In run4, Pattern1 won with an overall score of **0.8369**. One question asked which open source projects appeared in the Community Day AI kickoff. The answer listed Linux products from a speaker biography. The reference listed vLLM, PyTorch, llm-d, Kubeflow and KServe. Because the source file contains an entire conference day, retrieving a passage from that day earned full document-level context credit. The answer-correctness score for that question was only **0.3448**.
@@ -77,13 +79,23 @@ For the optional Ragas and model-written diagnosis, run `uv run --group ragas au
 
 ## Run the optimizer inside OpenShell on OpenShift
 
-The Kubeflow component creates one sandbox per invocation. A recoverable source split gets the first trial when the kit supports the source-passage adapter. For other decisions, the optimizer calls the MaaS chat model with aggregate scores, weak-case counts, allowed retrieval depths and the current system prompt. It can change the retrieval depth, append a general instruction, or stop. Each candidate starts from the original winner. The second decision sees the first trial's metric changes and counts of improved, tied and regressed answers. The exported kit's RAG agent handles the benchmark questions. AI4RAG and Unitxt score its answers and passages. All candidates reuse the original Milvus collection.
+The integrated KFP task and the standalone cluster runner both create one temporary sandbox per invocation. Three parts of the trial use different inputs.
+
+| Part | What it receives | What it produces |
+| --- | --- | --- |
+| Optimizer | A JSON summary of the objective, baseline scores, weak-case counts, current prompt, allowed retrieval depths and previous trials | The MaaS model proposes a retrieval depth, a general prompt addition, or stopping. The worker can schedule source-passage repair first when a saved passage has a recoverable continuation. |
+| Winning kit's RAG agent | A benchmark question and the original or candidate configuration | An answer and the passages retrieved from the original Milvus collection, with the source continuation when the repair applies. |
+| Evaluator | Answers, retrieved passages, reference answers and expected document keys | Paired scores for each trial and a selection decision. The worker writes the plan and measurements to `report.md` and `report.json` as the run progresses. |
+
+Each candidate starts from the original winning kit. The second trial can use feedback from the first, including how many questions improved, tied or regressed. The launcher retrieves the result archive before deleting the sandbox. [Optimizer request](auto_analyzer/optimizer.py) · [Trial and selection logic](auto_analyzer/tune.py)
 
 For this POC, use a trusted agentic starter kit with a live Milvus collection, MaaS generation and embedding models, and the Unitxt metric bundle above. The launcher image runs the OpenShell CLI. The sandbox image runs the kit's Python 3.12 dependencies, the bundled Milvus proxy and the optimizer. To prepare the sandbox image, use the winning kit's `make build-openshell` in the target project. Its build prints the resulting image reference. The OpenShell runtime service account needs pull access to that image. Use a runtime built for the supplied kit. Check the kit's dependency lock if its image build reports a stale lock.
 
 Set these values in the repository's `.env`. Obtain the gateway identity from the operator managing your OpenShell gateway. The named Secret must exist in the pipeline project and contain `ca.crt`, `tls.crt` and `tls.key`. The project MaaS and Milvus Secrets default to `maas` and `milvus`.
 
 The producer's setup script installs the shared gateway. Its final connectivity check uses the installer’s logged-in `oc` identity to read `openshell-client-tls` in the gateway namespace and register the CLI on that machine. The optimizer's KFP launcher runs with the pipeline service account. Its Secret volume resolves in the pipeline project. You can reuse the installed gateway and route across runs. [Gateway setup script](https://github.com/MRGuziX/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh#L278-L299)
+
+On the Summit cluster, we linked the existing registry Secret `pull-secret-brew` to the `agent-sandbox-controller` and `default` service accounts in `agent-sandbox-system`, then restarted the controller and router. Those links persist across sandbox deletions and pipeline retries. The sandbox workload service account also needs pull access in the project that owns the kit runtime image. [One-time pull-secret commands](docs/kfp-experiment-step.md#controller-and-router-image-pulls)
 
 ```dotenv
 CLUSTER_CONTEXT=<context from oc config get-contexts>

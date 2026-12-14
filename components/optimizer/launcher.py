@@ -44,7 +44,11 @@ def connections(maas, milvus):
             file = directory / key
             if file.is_file():
                 values[key] = file.read_text().strip()
-    if any(not values.get(key) for key in required):
+    return normalize_connections(values)
+
+
+def normalize_connections(values):
+    if any(not values.get(key) for key in ("MAAS_BASE_URL", "MAAS_API_KEY", "MILVUS_URI")):
         raise ValueError("Connection Secrets must supply MAAS_BASE_URL, MAAS_API_KEY and MILVUS_URI")
     cert = values.get("MILVUS_CA_CERT")
     if cert and "-----BEGIN CERTIFICATE-----" not in cert:
@@ -129,11 +133,17 @@ def main():
     parser.add_argument("--selected", type=Path, required=True)
     parser.add_argument("--trial", default="autonomous")
     args = parser.parse_args()
-    if urlsplit(args.gateway).scheme != "https":
-        parser.error("The registered mTLS gateway needs an HTTPS endpoint")
     values = connections(Path("/connections/maas"), Path("/connections/milvus"))
     if not (TRANSFER / "inputs.tar.gz").is_file():
         parser.error("Mount the prepared inputs.tar.gz at /transfer")
+    selected = run_gateway(TRANSFER, args.image, args.gateway, args.workspace, values, args.trial)
+    args.selected.parent.mkdir(parents=True, exist_ok=True)
+    args.selected.write_text(selected)
+
+
+def run_gateway(files, image, gateway, workspace, values, trial="autonomous"):
+    if not image or urlsplit(gateway).scheme != "https":
+        raise ValueError("Configure a sandbox image and an HTTPS OpenShell gateway")
     def terminate(signum, frame):
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, terminate)
@@ -144,16 +154,14 @@ def main():
         for key in ("ca.crt", "tls.crt", "tls.key"):
             shutil.copyfile(Path("/connections/gateway") / key, certs / key)
             (certs / key).chmod(0o600)
-        env = dict(os.environ, XDG_CONFIG_HOME=folder, HOME=folder, OPENSHELL_WORKSPACE=args.workspace)
-        subprocess.run(["openshell", "gateway", "add", args.gateway, "--local", "--name", "optimizer"],
+        env = dict(os.environ, XDG_CONFIG_HOME=folder, HOME=folder, OPENSHELL_WORKSPACE=workspace)
+        subprocess.run(["openshell", "gateway", "add", gateway, "--local", "--name", "optimizer"],
                        check=True, env=env)
 
         def cli(*args, check=True, **kwargs):
             return subprocess.run(["openshell", "-g", "optimizer", *args], check=check, env=env, **kwargs)
 
-        selected = optimize(cli, "aa-" + uuid4().hex[:16], args.image, values, TRANSFER, home, trial=args.trial)
-        args.selected.parent.mkdir(parents=True, exist_ok=True)
-        args.selected.write_text(selected)
+        return optimize(cli, "aa-" + uuid4().hex[:16], image, values, files, home, trial=trial)
 
 
 if __name__ == "__main__":
