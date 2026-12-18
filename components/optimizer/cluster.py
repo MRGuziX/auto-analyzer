@@ -25,7 +25,7 @@ from pipeline import optimizer_pipeline
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from auto_analyzer.artifacts import load_bundle
-from auto_analyzer import source_kit
+from auto_analyzer import agent_trials, source_kit
 from auto_analyzer.tuning import COMPLETENESS_TRIAL, read_kit, select_winner
 
 
@@ -39,7 +39,7 @@ def pack(root, validation, destination, trial=None):
     trace = bundle.root / Path(bundle.artifacts[winner.pattern_ref.artifact_id].path).with_name("conversations.json")
     if trace.is_file():
         paths.add(trace)
-    if trial in (None, source_kit.TRIAL) and source_kit.supported(kit):
+    if trial in (None, source_kit.TRIAL, agent_trials.REBUILD):
         paths.update(path for _, path in source_kit.extraction_files(bundle))
     with tarfile.open(destination, "w:gz", dereference=True) as archive:
         for path in sorted(paths):
@@ -111,7 +111,7 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--claim", help="Retained optimizer PVC for collect")
-    parser.add_argument("--trial", choices=[COMPLETENESS_TRIAL, source_kit.TRIAL],
+    parser.add_argument("--trial", choices=[COMPLETENESS_TRIAL, source_kit.TRIAL, *agent_trials.TOOLS],
                         help="Run one controlled trial in the sandbox")
     args = parser.parse_args()
     if args.trial and args.action != "run":

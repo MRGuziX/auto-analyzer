@@ -76,7 +76,7 @@ uv run --python 3.12 components/optimizer/cluster.py build
 uv run --python 3.12 components/optimizer/cluster.py run
 ```
 
-The default run tries up to two changes to the exported winner. To test only the source repair, add `--trial source-passages` to the **run** command. If you pin `ANALYZER_LAUNCHER_IMAGE`, use the digest of the newly built launcher. In the Summit workspace you can use the existing launcher and profile directly.
+The autonomous run tries up to five changes to the exported winner. To test only the source repair, add `--trial source-passages` to the **run** command. If you pin `ANALYZER_LAUNCHER_IMAGE`, use the digest of the newly built launcher. The Summit workspace already has a launcher profile.
 
 ```bash
 uv run --python 3.12 components/optimizer/cluster.py run \

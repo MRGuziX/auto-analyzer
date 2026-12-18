@@ -231,10 +231,13 @@ def test_optimizer_uses_development_feedback_and_keeps_validation_separate(tmp_p
         elif not history:
             assert not results
             action = dict(action="retrieval", value=4, reason="Test wider retrieval")
-        else:
+        elif len(history) == 1:
             assert results["development-trial-1"]["delta"]["overall_score"] == -.1
             assert set(results) == {"development-trial-1"}
             action = dict(action="prompt", value="Use the evidence to answer each part.", reason="Address omissions")
+        else:
+            assert set(results) == {"development-trial-1", "development-trial-2"}
+            action = dict(action="stop", value=None, reason="Advance the development winner to validation")
         return validate_action(action, config, depths, history)
 
     report = tune(root, tmp_path / "out", {"MILVUS_URI": "local", "MAAS_BASE_URL": "local",
@@ -248,7 +251,7 @@ def test_optimizer_uses_development_feedback_and_keeps_validation_separate(tmp_p
         assert report["stop_reason"]
         assert [r["origin"] for r in board["patterns"]] == ["exported"]
     else:
-        assert decisions == [0, 1]
+        assert decisions == [0, 1, 2]
         assert [r["pattern"] for r in board["patterns"]] == ["trial-2", "Winner", "trial-1"]
         assert board["validation"]["validation-trial-2"]["delta"]["overall_score"] == -.05
         for row in board["patterns"]:

@@ -78,8 +78,12 @@ Open the run in the UI and select **Analyze Experiment**. For an unsupported mod
 | Dashboard stage | What happens |
 | --- | --- |
 | `prepare_analysis` | The KFP launcher packages upstream pattern results, the winning kit, benchmark, extracted documents, source descriptor and search space with the stage map and optional holdout. |
-| `evaluate_patterns` | The launcher creates the sandbox and uploads the worker and inputs. The worker reruns the original kit and tests up to two candidates. It writes `report.md` and `report.json` as it goes. A `Report: /sandbox/…` log line appears when the first report is written. The launcher downloads the results and deletes the sandbox. |
+| `evaluate_patterns` | The launcher creates the sandbox and uploads the worker and inputs. The worker reruns the original kit and tries up to five candidates, including any source repair. It writes `report.md` and `report.json` as it goes. A `Report: /sandbox/…` log line appears when the first report is written. The launcher downloads the results and deletes the sandbox. |
 | `publish_results` | KFP exposes the HTML `leaderboard`, the `analysis_report` ZIP with reports and per-question scores, and the selected `starter_kit` artifact. |
+
+To see what helped, select the analyzer's **Publish results** step and open **Show details**. Each numbered trial shows what the agent changed on the original winner, its reason for trying the change, and the fresh parent and candidate scores on the same questions. Development and validation have separate deltas. Skipped trials include the reported reason. **Decision** identifies the deployable pattern, including runs that kept the original.
+
+Runs created with an earlier pipeline definition have the trial history in the `analysis_report` ZIP under `tune-*/report.md`.
 
 For deployment, use the **final task's** `starter_kit/starter_kit.zip`. The best eligible development candidate must also beat a fresh run of the original on separate validation questions. For source-passage repair, the questions that used a repaired passage must improve on average on each split. If validation is omitted, a development winner is packaged as `provisional-starter_kit.zip` inside `analysis_report`, and the deployable ZIP contains the original. The original also ships if the candidate fails validation or no candidate improves on development. [Build, deploy and check the selected kit](optimize-and-deploy.md#5-build-and-deploy-the-selected-kit-alongside-the-original)
 
@@ -87,7 +91,9 @@ In the December 14 Summit retry, the sandbox pulled both images, loaded policy v
 
 ### Post-analysis leaderboard
 
-With the updated AutoRAG dashboard and pipeline definition, open the completed run's **Post-analysis leaderboard** step or scroll below the experiment leaderboard. This final step appears when the analyzer promotes a challenger. Each row shows the same objective on the same development and validation questions, with the number of questions in each split. The original winner's row uses its fresh baseline from the analyzer.
+When the analyzer promotes a challenger, the main **Results** leaderboard adds a row named after its parent, such as `PatternA (upgraded)`. The original rows use their saved experiment scores. The upgrade uses its measured development score for the same objective. Its rank can be below the original winner when the fresh baseline differs from the saved score.
+
+Open the completed run's **Post-analysis leaderboard** step or scroll below the main leaderboard for the paired comparison. It shows how the upgrade and a fresh run of its parent scored on the same development and validation questions, with the number of questions in each split.
 
 Select **Try this pattern** on the upgraded row to open the usual AutoRAG playground with the evaluated change. Prompt and retrieval-depth trials use the settings saved in the promoted kit. Source-passage repair also uses the kit's document and passage lookup, published as `component_status/source_passages.json`. **Download starter kit** retrieves the analyzer's deployable ZIP. Earlier runs and runs with a provisional or rejected challenger keep their experiment leaderboard.
 

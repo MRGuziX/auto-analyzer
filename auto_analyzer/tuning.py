@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from .diagnostics import compute_facts
 from .improve import question_key
 from . import source_kit
+from .milvus_trials import compatible_layouts, offered_actions
 
 
 METRICS = {"unitxt": {"answer_correctness", "faithfulness", "context_correctness"},
@@ -132,7 +133,10 @@ def make_plan(bundle, facts, winner, config, trial=None):
             "why": "Test whether explaining evidence-supported roles and relationships improves answer coverage "
                    "at the original retrieval depth.",
         }}
+    layouts = compatible_layouts(bundle, winner) if trial is None else {}
     return {"pattern": winner.pattern.name, "source_run": bundle.run_id,
+            "parent_chunking": winner.pattern.settings.get("chunking"), "milvus_layouts": layouts,
+            "milvus_actions": offered_actions(config, layouts) if trial is None else {},
             "objective": facts.objective, "exported_score": facts.candidates[0].objective_score,
             "development_questions": len(winner.examples), "evidence": cases, "changes": changes}
 
@@ -141,6 +145,8 @@ def changed_config(original, change):
     config = deepcopy(original)
     section, field = change["field"].split(".")
     config[section][field] = change["new"]
+    if field == "rebuilt_layout":
+        config[section]["collection_name"] = change["new"]["collection_name"]
     return config
 
 
@@ -152,6 +158,8 @@ def comparison(original, candidate, objective):
         cases.append({"question": a["question"], "delta": round(b["scores"][objective] - a["scores"][objective], 4)})
     before, after = original["means"], candidate["means"]
     return {"baseline": before, "candidate": after, "delta": {k: round(after[k] - v, 4) for k, v in before.items()},
+            "passage_tool_usage": candidate.get("passage_tool_usage", {}),
+            "generation_seconds": {"baseline": original.get("generation_seconds"), "candidate": candidate.get("generation_seconds")},
             "wins": sum(c["delta"] > 0 for c in cases), "ties": sum(c["delta"] == 0 for c in cases),
             "losses": sum(c["delta"] < 0 for c in cases), "cases": cases}
 
@@ -168,7 +176,19 @@ def markdown(report):
                if change["field"] == "prompts.system_message" else f"{change['old']} → {change['new']}")
         lines.append(f"- **{name.capitalize()}** · `{change['field']}` · {_text(new.rstrip('.'))}. {change['why']}")
     if not p["changes"]:
-        lines.append("The weak cases and search space did not suggest either supported change.")
+        lines.append("The weak cases and search space did not suggest a fixed trial.")
+    if p.get("agent_tools"):
+        lines += ["", "## Available agent tools", ""]
+        for action, values in p["agent_tools"].items():
+            lines.append(f"- **{action}** · {_text(', '.join(map(str, values)))}")
+    if p.get("milvus_actions"):
+        lines += ["", "## Available autonomous Milvus trials", ""]
+        for action, offer in p["milvus_actions"].items():
+            lines.append(f"- **{action}** · `{offer['field']}` · {_text(', '.join(map(str, offer['values'])))}")
+        for collection, layout in p["milvus_layouts"].items():
+            chunks = layout["chunking"]
+            lines.append(f"- {_text(layout['pattern'])} · {_text(collection)} · {_text(chunks['method'])} "
+                         f"chunks of {chunks['chunk_size']} with overlap {chunks['chunk_overlap']}.")
     lines += ["", "## Evidence from saved answers", "",
               "Missing reference terms are compared with the passages attached to the saved answer. "
               "These examples suggest tests and can include paraphrases.", ""]
@@ -198,6 +218,18 @@ def markdown(report):
         for k, delta in result["delta"].items():
             lines.append(f"| {k} | {result['baseline'][k]:.4f} | {result['candidate'][k]:.4f} | {delta:+.4f} |")
         lines += ["", f"{result['wins']} improved, {result['ties']} tied, {result['losses']} regressed.", ""]
+        elapsed = result.get("generation_seconds", {})
+        if usage := result.get("passage_tool_usage"):
+            lines.append(f"The passage tool made {usage['model_calls']} model calls and changed the passages "
+                         f"returned on {usage['changed_retrievals']} retrievals.")
+        if evidence := result.get("rebuild_evidence"):
+            sizes = sorted({n for miss in evidence["remaining"] for n in miss["try_sizes"]})
+            lines.append(f"The rebuild retrieved previously missing reference wording on "
+                         f"{len(evidence['recovered'])} development questions. "
+                         f"Chunk sizes suggested by remaining passage misses: {', '.join(map(str, sizes)) or 'none'}.")
+        if elapsed.get("baseline") is not None and elapsed.get("candidate") is not None:
+            lines.append(f"Retrieval and answer generation took {elapsed['baseline']:.1f}s for the baseline "
+                         f"and {elapsed['candidate']:.1f}s for the challenger.")
         if "questions_with_completed_passages" in result:
             used = result["questions_with_completed_passages"]
             lines.append(f"The reader received a completed source passage on {used} questions.")
@@ -215,6 +247,8 @@ def markdown(report):
             change = trial["change"]
             lines.append(f"- **{_text(trial['name'])}** · `{change['field']}` · {_text(change['why'])} "
                          f"[Configuration](patterns/{trial['name']}/agent_config.json)")
+            if trial.get("skipped"):
+                lines.append(f"  Skipped · {_text(trial['skipped'])}")
     if report.get("stop_reason"):
         lines += ["", f"Optimizer stopped. {_text(report['stop_reason'])}"]
     lines += ["", "[Combined leaderboard](leaderboard.html)"]

@@ -4,6 +4,10 @@ import json
 
 from .config import Settings, completion_url
 from .llm import LLMError, _client, _post_chat
+from .milvus_trials import offered_actions
+from . import agent_trials
+
+MAX_TRIALS = 5
 
 
 def propose(config, depths, plan, baseline, comparisons, decisions, values):
@@ -16,17 +20,31 @@ def propose(config, depths, plan, baseline, comparisons, decisions, values):
         "Choose one new trial from the original config, using the weak-case evidence and the observed "
         "metric deltas from any prior trials. Return a JSON object with action, value and reason. "
         "Use action retrieval with an offered integer depth, prompt with a short general instruction to append "
-        "to the existing system prompt, or stop with a null value. Optimize the given objective. "
+        "to the existing system prompt, or an offered Milvus action with one of its listed values. "
+        "reuse-chunk-layout tests another exported collection with the parent's reader and retrieval settings. "
+        "hybrid-weight sets the dense fraction of weighted dense and lexical search. "
+        "rrf-k sets the reciprocal-rank fusion constant (smaller emphasizes the first hits). "
+        "Use offered_agent_tools only with a listed value. select-evidence picks verbatim quotes before answering. "
+        "rerank-shortlist ranks a wider pool and keeps the original reader depth. rebuild-chunks creates a "
+        "separate index with the proposed chunk size and original overlap; it costs a full corpus embedding pass. "
+        "After one rebuild, test any pending applicable reader tools before proposing another. Only propose an "
+        "offered follow-up size supported by the development passage evidence in rebuild_rule. "
+        "Aim for three distinct, evidence-backed trials when justified. Use stop with null to finish early. "
         "Keep instructions general across users and documents. Never put reference facts in a prompt. "
         "Stop when no further informative trial is justified. Output JSON only."
     )
     history = [{"name": name, "delta": data["delta"], "wins": data["wins"], "losses": data["losses"],
-                "ties": data["ties"]} for name, data in comparisons.items()]
+                "ties": data["ties"], "generation_seconds": data.get("generation_seconds"),
+                "passage_tool_usage": data.get("passage_tool_usage")} for name, data in comparisons.items()]
     # Give the proposer diagnostic signals. References and validation examples stay with the evaluator.
     evidence = [{"answer_correctness": c["answer_correctness"], "context_correctness": c["context_correctness"],
                  "missing_terms_in_passages": len(c["present"]), "missing_terms_outside_passages": len(c["absent"]),
                  "follow_up_searches": c["follow_up_searches"]} for c in plan["evidence"]]
+    layouts = plan.get("milvus_layouts", {})
     state = dict(objective=plan["objective"], baseline=baseline["means"], weak_cases=evidence,
+                 offered_milvus_actions=offered_actions(config, layouts), layouts=layouts,
+                 offered_agent_tools=plan.get("agent_tools", {}), rebuild_rule=plan.get("rebuild_rule", {}),
+                 original_chunking=plan.get("parent_chunking"), current_retrieval=config["retrieval"],
                  current_depth=config["retrieval"]["number_of_chunks"],
                  offered_depths=[d for d in depths if d != config["retrieval"]["number_of_chunks"]],
                  current_system_prompt=config["prompts"]["system_message"], previous_decisions=decisions,
@@ -40,29 +58,42 @@ def propose(config, depths, plan, baseline, comparisons, decisions, values):
                 raw = raw.partition("\n")[2].removesuffix("```").strip()
             try:
                 action = json.loads(raw)
-                change = validate_action(action, config, depths, decisions)
+                change = validate_action(action, config, depths, decisions, layouts, plan.get("agent_tools", {}))
                 return change
             except (ValueError, KeyError, TypeError) as exc:
                 messages.append({"role": "user", "content": f"Invalid or repeated action. {exc}. Return valid JSON."})
+    if comparisons:
+        return {"action": "stop", "reason": "The optimizer returned two invalid or repeated proposals."}
     raise LLMError("Optimizer returned two invalid trial decisions")
 
 
-def validate_action(action, config, depths, decisions):
+def validate_action(action, config, depths, decisions, layouts=None, agent_tools=None):
     if not isinstance(action, dict) or set(action) != {"action", "value", "reason"}:
         raise ValueError("Use exactly action, value and reason")
     reason = action["reason"]
     if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1200:
         raise ValueError("Supply a short reason")
     kind, value = action["action"], action["value"]
+    milvus = offered_actions(config, layouts or {})
     if kind == "stop" and value is None:
         return {"action": "stop", "reason": reason}
+    if kind in agent_trials.TOOLS and any(type(value) is type(v) and value == v
+                                           for v in (agent_tools or {}).get(kind, [])):
+        change = agent_trials.change(kind, value, reason)
+        if any(d.get("action") == kind and d.get("value") == change.get("value") for d in decisions):
+            raise ValueError("Choose a previously untested change")
+        return change
     if kind == "retrieval" and type(value) is int and value in depths:
         field, old, new = "retrieval.number_of_chunks", config["retrieval"]["number_of_chunks"], value
     elif kind == "prompt" and isinstance(value, str) and 1 <= len(value.strip()) <= 900:
         field, old = "prompts.system_message", config["prompts"]["system_message"]
         new = old.rstrip() + "\n\n" + value.strip()
+    elif kind in milvus and any(type(value) is type(v) and value == v for v in milvus[kind]["values"]):
+        field = milvus[kind]["field"]
+        section, key = field.split(".")
+        old, new = config[section].get(key), value
     else:
-        raise ValueError("Choose an offered depth, a general prompt instruction, or stop")
+        raise ValueError("Choose an offered trial and value, a general prompt instruction, or stop")
     if old == new or any(d.get("field") == field and d.get("new") == new for d in decisions):
         raise ValueError("Choose a previously untested change")
     return {"action": kind, "field": field, "old": old, "new": new, "why": reason}

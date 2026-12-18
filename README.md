@@ -1,100 +1,151 @@
 # Auto-analyzer POC
 
-Auto-analyzer tests whether a change to the winning AutoRAG pattern improves
-the experiment's objective. It can run as the final **Analyze Experiment** task
-in a MaaS/Milvus `speed` pipeline or work from a downloaded experiment.
+After AutoRAG ranks its patterns, the optional **Analyze Experiment** task takes the
+winning agentic RAG starter kit and tests whether one change improves the experiment's
+optimization metric. The final task publishes a deployable kit and the evidence for
+choosing it. A validated upgrade also appears in AutoRAG **Results**, where users can
+select **Try this pattern**.
 
 ## How the final pipeline task works
 
-1. **AutoRAG hands off the experiment artifacts.** After optimization, KFP
-   passes the original winning kit, pattern settings and scores, benchmark,
-   search space and extracted documents to the launcher. The launcher creates
-   a temporary OpenShell sandbox and uploads those inputs.
-2. **The sandbox tests up to two changes.** The worker checks the evaluator
-   against the archived scores, then runs the original kit for a fresh baseline.
-   When a retrieved passage ends before a relevant continuation, it can test a
-   source-passage repair first. For other trials it sends the MaaS optimizer a
-   compact JSON summary of weak answers, scores, allowed retrieval depths,
-   the current prompt and earlier trial results. The model can choose a depth,
-   suggest a prompt addition or stop. Each trial starts from the original kit.
-3. **The evaluator scores the answers.** The kit's
-   RAG agent answers each question using the existing collection. The evaluator
-   compares the original and candidate on the same questions. The worker writes
-   `report.md` and `report.json` inside the sandbox as the trials run.
-   The launcher collects the results and deletes the sandbox.
+![Data flow from the winning kit, saved answers and extracted documents through tool eligibility, evidence-based proposals, trial feedback, held-out validation and publication. The Summit example compares five measured trials.](docs/autorag-analyzer-flow.png)
 
-**Which ZIP do I deploy?** Use the final task's `starter_kit` artifact. A
-challenger earns that slot by improving on development and separate validation
-questions. Otherwise it contains the original AutoRAG kit. A development
-winner awaiting validation is available as `provisional-starter_kit.zip`
-inside `analysis_report`. [Measured PatternA example](#summit-kfp-run-with-patterna)
+[Download the optimizer decision diagram (PDF)](docs/autorag-analyzer-flow.pdf)
 
-**To run it again**, set `analyze_experiment=true` in KFP or
-`ANALIZE_EXPERIMENT=True` in the `autox-ci` test environment. Each run
-gets a fresh sandbox. The cluster reuses its gateway and service-account
-pull-secret links. On the configured cluster, submit the experiment directly.
-[One-time OpenShift setup](docs/kfp-experiment-step.md#controller-and-router-image-pulls) ·
-[Submit with an optional holdout](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
+1. **Prepare analysis.** KFP stages the original winner's kit, the patterns and their
+   saved scores and answers, the benchmark, the search space and the extracted documents.
+   The launcher uploads them to a fresh OpenShell sandbox. To supply a holdout, set
+   `analyzer_validation_key` to the object key of a benchmark with new questions about
+   the same corpus in the test-data bucket. Leave it blank to run development trials only.
+2. **Establish the baseline.** The worker verifies that the kit matches the winning pattern
+   and that its evaluator reproduces the archived scores from the saved answers. It then
+   runs the original kit on the experiment benchmark to generate fresh answers. Model
+   outputs can vary between runs, so these fresh scores are the baseline for each trial.
+3. **Evaluate patterns.** Each trial starts from the original kit and changes one thing.
+   The kit's RAG agent answers the same development questions. The evaluator scores its
+   answers against the references. The MaaS optimizer chooses its next trial using
+   structured evidence and the measured results so far. The worker writes `report.md`
+   for the user as results arrive.
+4. **Publish results.** Only the highest-scoring eligible challenger that beats the fresh
+   baseline advances to validation. With a holdout, the worker runs both the original and
+   that challenger on the unseen questions. The launcher collects the results and deletes
+   the sandbox. KFP publishes the kit, report and leaderboard.
 
-**To improve your own pattern**, follow the numbered guide from local artifacts
-and `.env` through the OpenShell optimizer, selection decision, image build
-and authenticated API check. [Step-by-step OpenShift guide](docs/optimize-and-deploy.md)
+The pipeline supports the `speed` preset with MaaS and Milvus. Select a pipeline version
+containing the task and set `analyze_experiment=true` (or `ANALIZE_EXPERIMENT=True` in
+`autox-ci`). Subsequent runs in the configured project reuse the gateway and
+service-account pull-secret links.
+[One-time OpenShift setup](docs/kfp-experiment-step.md#configure-the-project-once) ·
+[Controller and router pull-secret links](docs/kfp-experiment-step.md#controller-and-router-image-pulls) ·
+[Submit a run](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
 
-**To use the validated Summit PatternD kit already in this workspace**, start at step 4 with
-its collected results. PatternD with source-passage retrieval scored **0.6404**
-on 30 reserved questions against the original's **0.6217**. The reader used
-reconstructed evidence on one of those questions.
-[Identify, deploy and check the returned kit](docs/optimize-and-deploy.md#4-identify-exactly-what-qualified-for-deployment)
+### Optimizer tools
 
-The `improve` command can also build a candidate index from the original
-documents, score it against the exported winner, and package it for OpenShift.
-Run 4 includes a worked example and commands for a fresh paired evaluation.
-[Index improvement POC](docs/index-improvement.md)
+The worker inspects the exported kit, search space and corpus to determine which tools
+and values it can execute. If a passage retrieved for a weak answer has a
+recoverable Docling continuation, the worker schedules `source-passages` first.
+For the remaining slots, the optimizer gets counts of missing reference terms inside
+and outside the retrieved passages, the current settings, available choices and prior
+trial deltas. Reference answers and holdout questions stay with the evaluator.
+The model proposes one action, value and reason. The worker checks the proposal and
+rejects unsupported or repeated changes.
+
+| Tool | What it changes | When to try it |
+| --- | --- | --- |
+| `source-passages` | Restores a cut-off passage from its source within the original text budget. | A saved passage ends just before a relevant continuation. Automatic first trial when applicable, also available manually. |
+| `prompt` | Appends a general instruction to the existing system prompt. | Retrieved text contains the evidence, but the answer omits requested details. |
+| `answer-completeness` | Adds a fixed instruction to explain each requested role or relationship. | Isolate an incomplete answer with the supporting facts already present. Manual trial only. |
+| `select-evidence` | Selects verbatim quotes from retrieved passages and preserves their document IDs. | Useful details reach the reader but get lost in surrounding text. |
+| `rerank-shortlist` | Reranks up to twice the usual passage count, keeping the original reader depth. | Relevant evidence may rank below the current cutoff. The shortlist is capped at 100. |
+| `retrieval` | Changes how many passages the reader receives, using depths offered by the experiment. | A greater depth might recover missing evidence, or a smaller one might remove distractions. |
+| `hybrid-weight` | Changes the balance of dense similarity and keyword matching in weighted Milvus search. | The parent uses weighted hybrid search and the balance may be burying useful passages. |
+| `rrf-k` | Adjusts how much reciprocal-rank fusion favors hits near the top of each ranking. | The parent uses hybrid Milvus search with RRF and relevant hits rank too low. |
+| `reuse-chunk-layout` | Uses another compatible Milvus collection from the experiment with the original reader. | A sibling pattern indexed the same corpus and embeddings with different chunk boundaries. |
+| `rebuild-chunks` | Rechunks and embeds the extracted corpus into a new Milvus collection at the original overlap. | Missing support could depend on chunk size, and the recursive MaaS/Milvus kit has a complete extracted corpus. |
+| `stop` | Ends the search and lets the worker evaluate the best eligible result. | The evidence and earlier trials give no reason to test another change. |
+
+The optimizer aims for three distinct trials when justified and has **five slots total**,
+including the automatic first trial. Each fresh rebuild costs a full corpus embedding
+pass. After the first rebuild, two conditions must hold for the worker to offer another.
+
+- Every applicable reader tool (`select-evidence` and `rerank-shortlist`) has a measured
+  development result.
+- The first rebuild retrieved previously missing reference wording from an expected source
+  document, and a remaining miss points to a specific untested size. A compatible sibling
+  can show support at that size, or the original layout can justify an intermediate size.
+
+The reader tools add one generation-model call per nonempty retrieval. The report records
+extra calls, changed retrievals and elapsed time. For borrowed collections the worker
+checks the live schema, dimension and row count. Rebuilds require Milvus create, insert,
+read and drop access. The worker cleans up rejected rebuilds and retains the collection
+referenced by a returned kit, including a provisional kit. Serving that kit requires
+continued access to its collection. [Tool selection](auto_analyzer/optimizer.py) ·
+[Rebuild rules](auto_analyzer/rebuild_policy.py)
+
+### Which starter kit do I get?
+
+| Measured outcome | Final task's `starter_kit/starter_kit.zip` |
+| --- | --- |
+| Eligible challenger improves on development **and** separate validation | The upgraded kit with the measured change, ready to build and deploy. |
+| Eligible development winner, no holdout supplied | The original kit. The report ZIP also contains `provisional-starter_kit.zip` for inspection. |
+| No eligible development gain, or the finalist fails to improve on validation | The original kit. The report records the attempted changes and their results. |
+
+Development selects the change. The separate benchmark checks whether its gain carries
+over to new questions before it replaces the deployable kit. For `source-passages`, the
+questions that actually received repaired passages must also improve on average on each
+split. For the two reader tools, at least one retrieval must actually change on each
+evaluated split.
+
+### Where to see what helped
+
+| Open | What you can see or do |
+| --- | --- |
+| **Publish results → Show details** | Inspect each attempted change, its rationale, paired scores when measured, skipped trials and the final decision. |
+| **Results** leaderboard | Original rows show archived experiment scores. A promoted upgrade appears alongside them, ranked by its fresh development score. |
+| **Post-analysis leaderboard** | Appears after promotion. Compare the upgrade and its fresh parent on identical development and validation questions. **Try this pattern** opens the upgraded configuration in the playground. |
+| `leaderboard` artifact (HTML) | Open the standalone ranking of exported patterns and all scored development trials, including challengers that did not qualify. |
+| `analysis_report` artifact (ZIP) | Open `tune-*/report.md` for the human-readable trial history. Alongside it, `report.json` records the decision, `patterns/*/agent_config.json` records each trial configuration, and `development-*.json` and `validation-*.json` contain per-question results for measured runs. |
+| `component_status/component_status.json` | KFP reads `report.json` and publishes the stage details here. A promotion includes the changed setting, paired scores and starter-kit key for the dashboard. |
+
+A download named simply `analysis_report` is the ZIP itself. From its directory, read the
+Markdown directly with `unzip -p analysis_report 'tune-*/report.md' | less`. The ZIP
+keeps the report, its linked configurations and the underlying evidence together after
+the sandbox has been deleted.
+[Dashboard and artifact details](docs/kfp-experiment-step.md#post-analysis-leaderboard)
+
+**Example from a promoted run.** In Summit run `1048e597-f7cd-4494-b4bb-50c6c20c1e0c`,
+some weak answers lacked reference wording in their retrieved passages. Trial 2 tested
+whether larger recursive chunks would capture more context. It rebuilt PatternA's Milvus
+collection with chunk size **256 → 512** at the same overlap of **32**. It earned the
+highest eligible development score of five trials, then improved on the holdout.
+
+| `overall_score` | Fresh PatternA | Rebuilt PatternA | Gain |
+| --- | ---: | ---: | ---: |
+| Development (25 questions) | 0.8157 | 0.8331 | +0.0174 |
+| Held-out validation (15 questions) | 0.7389 | 0.7830 | +0.0441 |
+
+The final kit points to the rebuilt collection. For an example where the original kit
+shipped and the challenger was provisional, see the [earlier PatternA run](#summit-kfp-run-with-patterna).
 
 ## From local export to selected kit
 
-1. Set `ANALYZER_ARTIFACTS` to the run folder and `ANALYZER_OUTPUT` to a separate
-   results directory in `.env`. Run `uv run auto-analyzer tune --plan-only` for
-   an offline diagnosis. It ranks the exported patterns by the marked objective,
-   checks the winning kit against its `pattern.json`, and compares missing
-   reference terms with the passages in its saved answers.
-2. For a live trial, supply access to the winner's collection and model
-   endpoints. The OpenShift POC supports trusted agentic MaaS/Milvus kits
-   scored with AI4RAG's Unitxt metric bundle. Build the launcher, then run
-   `uv run --python 3.12 components/optimizer/cluster.py run`. The pipeline
-   stages the local files on a temporary PVC and creates an OpenShell sandbox.
-   Inside it, the evaluator first reproduces the archived scores, then generates
-   a fresh baseline on the same questions.
-3. In autonomous mode the optimizer receives weak-case counts, allowed depths
-   and the results of its previous decision. When a weak answer has a
-   recoverable passage split, the first trial builds a companion source index
-   and changes the kit's retriever. Other available actions adjust the passage
-   count, append a general system instruction, or stop. Each of the two
-   possible trials starts from the original kit. The answer agent
-   receives the question and retrieves from the original index. The evaluator
-   holds the references.
-4. Open `leaderboard.html` for the exported patterns and measured challengers.
-   Use `report.md` and the development JSON files to inspect the changes,
-   answers and passages. A development winner is provisional. If you supply
-   `ANALYZER_VALIDATION_BENCHMARK`, the optimizer compares that one challenger
-   with the original on separate questions. Promotion requires a positive
-   objective delta on both splits. For the source repair, the questions that
-   received a completed passage must also improve on average on each split.
-   If the candidate falls short, the user receives the original kit.
-5. In the AutoRAG results UI, a validated promotion adds a final **Post-analysis
-   leaderboard**. Compare the original winner and its upgrade on the same
-   questions, then select **Try this pattern** on the upgraded row to open it
-   in the playground. **Download starter kit** retrieves the promoted ZIP.
-   [Pipeline and dashboard setup](docs/kfp-experiment-step.md#post-analysis-leaderboard)
+1. Set `ANALYZER_ARTIFACTS` to the downloaded run folder and `ANALYZER_OUTPUT` to a
+   separate results directory in `.env`. Run `uv run auto-analyzer tune --plan-only`
+   to inspect the winner, weak answers and available tools offline.
+2. For a live OpenShell run, configure the winner's collection and model endpoints,
+   build the launcher and run `uv run --python 3.12 components/optimizer/cluster.py run`.
+   Supply `ANALYZER_VALIDATION_BENCHMARK` as a local file to evaluate a development
+   winner on separate questions. For direct CLI use, `tune --autonomous` enables agent
+   selection. To isolate a change, use `tune --trial` with `answer-completeness`,
+   `source-passages`, `select-evidence`, `rerank-shortlist` or `rebuild-chunks`.
+3. Open `tune-*/report.md` and `leaderboard.html` in the collected results. The
+   deployment guide walks through the validated Summit PatternD kit, from identifying
+   the selected ZIP to building its serving image and calling the deployed API.
+   [Step-by-step OpenShift guide](docs/optimize-and-deploy.md) ·
+   [Metric glossary](POC-README.md#learn-the-metrics-used-in-run4)
 
-The artifact reader and tuning loop select the parent, evaluate candidates and
-publish the kit. For a source repair, `source_kit.py` installs the retrieval
-adapter and generated corpus lookup into the starter kit. Both the evaluator
-and the serving app use the kit's agent factory. The KFP component stages the
-export, runs the optimizer inside OpenShell and collects the outputs.
-[Tuning loop](auto_analyzer/tune.py) · [Kit builder](auto_analyzer/source_kit.py) ·
-[Retrieval adapter](auto_analyzer/source_retriever.py) · [Cluster runner](components/optimizer/cluster.py) ·
-[Metric glossary](POC-README.md#learn-the-metrics-used-in-run4)
+The separate `improve` command builds a candidate index from source documents and
+compares it with the exported winner. [Index improvement POC](docs/index-improvement.md)
 
 ## Summit KFP run with PatternA
 
@@ -250,6 +301,10 @@ CLI flags are available for one-off overrides, but they are not required for
 day-to-day use.
 
 ## How a single run works
+
+The standalone diagnostic command reads a saved export and writes a model-generated
+explanation. The pipeline optimizer uses the trial workflow described
+under [How the final pipeline task works](#how-the-final-pipeline-task-works).
 
 ```text
 AutoRAG artifact export
@@ -464,7 +519,7 @@ data fails explicitly rather than being guessed.
 
 ## Output files
 
-Single-run reports contain:
+The standalone diagnostic command writes the following files.
 
 - `facts.json`: deterministic facts, evidence references, and optional Ragas results;
 - `report.json`: report envelope, model provenance, and model analysis;

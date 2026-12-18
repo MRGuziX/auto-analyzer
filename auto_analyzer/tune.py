@@ -1,6 +1,7 @@
 """Try one change at a time on the best pattern from a local AutoRAG export."""
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
+from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 from dotenv import dotenv_values
@@ -17,9 +19,11 @@ from dotenv import dotenv_values
 from .artifacts import load_bundle
 from .improve import _holdout, write_json
 from .leaderboard import write_leaderboard
-from .optimizer import propose
+from .optimizer import MAX_TRIALS, propose
 from .passage_boundaries import inspect_boundaries
-from . import source_kit
+from .rebuild_policy import rebuild_evidence, trial_offers
+from . import agent_trials, passage_tools, source_kit
+from .trial_runtime import UnavailableLayout
 from .tuning import COMPLETENESS_TRIAL, changed_config, comparison, make_plan, markdown, read_kit, select_winner
 
 
@@ -37,6 +41,7 @@ def _unpack(archive, root):
 
 
 def _runner(kit, temp, values):
+    original_store = json.loads((kit / "agent_config.json").read_text())["vector_store"]
     executable = values.get("ANALYZER_RUNTIME_PYTHON")
     if executable:
         python = Path(executable).expanduser().absolute()
@@ -55,10 +60,11 @@ def _runner(kit, temp, values):
                              "or set ANALYZER_RUNTIME_PYTHON to a provisioned environment.")
         python = env_dir / "bin/python"
 
-    def run(rows, config):
+    def run(rows, config, *, index_job=None):
         request, response = temp / "request.json", temp / "response.json"
         response.unlink(missing_ok=True)
-        write_json(request, {"rows": rows, "config": str(config) if config else None})
+        check_layout = config is not None and json.loads(config.read_text())["vector_store"] != original_store
+        write_json(request, index_job or {"rows": rows, "config": str(config) if config else None, "check_layout": check_layout})
         # The OpenShell base installs its runtime in /sandbox/.local via PYTHONPATH.
         isolation = "-P" if values.get("ANALYZER_SANDBOX_RUNTIME") == "1" else "-I"
         result = subprocess.run([python, isolation, Path(__file__).with_name("trial_runtime.py"), request, response],
@@ -68,6 +74,10 @@ def _runner(kit, temp, values):
         payload = json.loads(response.read_text())
         if result.returncode or "error" in payload:
             detail = payload.get("error", "runtime error")
+            if index_job and index_job["operation"] == "build":
+                raise UnavailableLayout(f"Index build failed ({payload.get('layout_reason') or detail})")
+            if check_layout and detail == "UnavailableLayout":
+                raise UnavailableLayout(payload["layout_reason"])
             if payload.get("http_status"):
                 detail += f" HTTP {payload['http_status']}"
             raise ValueError(f"Starter kit evaluation failed ({detail}). Check its dependencies, "
@@ -110,13 +120,26 @@ def _source_gain(comparison_result, candidate):
     return sum(used) > 0
 
 
+def _eligible(name, result, candidate):
+    if name == source_kit.TRIAL:
+        return _source_gain(result, candidate)
+    usage = result.get("passage_tool_usage")
+    return not usage or usage["changed_retrievals"] > 0
+
+
 def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner, decide=None, trial=None):
     if trial and decide:
         raise ValueError("Choose either a controlled trial or autonomous optimization")
     bundle = load_bundle(artifacts)
     facts, winner = select_winner(bundle)
     archive, config = read_kit(bundle, winner)
-    plan = make_plan(bundle, facts, winner, config, trial)
+    actions = agent_trials.available(archive, bundle, winner, config)
+    plan = make_plan(bundle, facts, winner, config, None if trial in agent_trials.TOOLS else trial)
+    plan["agent_tools"] = actions
+    if trial in agent_trials.TOOLS:
+        if trial not in actions:
+            raise ValueError(f"{trial} is unavailable for this starter kit or corpus")
+        plan["changes"] = {trial: agent_trials.change(trial, actions[trial][0], "Controlled trial on the exported winner.")}
     source_index = None
     if plan_only or trial is None:
         plan["passage_boundaries"] = inspect_boundaries(bundle, winner, plan["evidence"])
@@ -170,7 +193,7 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
         if (config["vector_store"]["provider_type"] == "milvus" and not config.get("secrets")
                 and not values.get("MILVUS_URI")):
             raise ValueError("Set MILVUS_URI for the winner's existing collection")
-        with TemporaryDirectory(prefix="analyzer-tune-") as folder:
+        with TemporaryDirectory(prefix="analyzer-tune-") as folder, ExitStack() as cleanup:
             temp = Path(folder).resolve()
             kit = _unpack(archive, temp)
             run = runner_factory(kit, temp, values)
@@ -209,6 +232,11 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
             report["fresh_baseline"] = baseline["means"]
             best = "original"
             best_score = baseline["means"][objective]
+            retained = set()
+
+            def discard_layout(job):
+                if job["layout"]["collection_name"] not in retained:
+                    run([], None, index_job=dict(job, operation="drop"))
 
             def trials():
                 nonlocal step
@@ -220,26 +248,67 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                     change = plan["changes"][source_kit.TRIAL]
                     decisions.append(change)
                     yield source_kit.TRIAL, change
-                for i in range(len(decisions), 2):
+                for i in range(len(decisions), MAX_TRIALS):
                     step = f"choosing optimizer action {i + 1}"
-                    decision = decide(config, facts.allowed_parameters.get("number_of_chunks", []), plan,
+                    offers, rule = trial_offers(plan, report["trials"], report["comparisons"])
+                    decision_plan = dict(plan, agent_tools=offers, rebuild_rule=rule)
+                    decision = decide(config, facts.allowed_parameters.get("number_of_chunks", []), decision_plan,
                                       baseline, report["comparisons"], decisions, values)
+                    if (decision.get("action") == agent_trials.REBUILD
+                            and decision.get("value") not in offers.get(agent_trials.REBUILD, [])):
+                        report["stop_reason"] = "The proposed rebuild size was unavailable under the rebuild rule."
+                        break
                     decisions.append(decision)
                     if decision.get("action") == "stop":
                         report["stop_reason"] = decision["reason"]
                         break
                     yield f"trial-{i + 1}", decision
+                    if skipped := report["trials"][-1].get("skipped"):
+                        decisions[-1] = dict(decision, skipped=skipped)
+                else:
+                    report["stop_reason"] = f"Reached the budget of {MAX_TRIALS} development trials."
 
             for name, change in trials():
+                action = change.get("action")
+                index_job = None
+                if action in passage_tools.PROMPTS:
+                    arm = temp / name
+                    arm.mkdir()
+                    archives[name] = arm / "reader.zip"
+                    agent_trials.build_reader(archive, archives[name], action)
+                    candidate_kit = _unpack(archives[name], arm)
+                    runners[name] = runner_factory(candidate_kit, arm, values)
+                    locks[name] = candidate_kit / "uv.lock"
+                elif action == agent_trials.REBUILD:
+                    layout = dict(method="recursive", chunk_size=change["value"],
+                                  chunk_overlap=plan["parent_chunking"]["chunk_overlap"],
+                                  collection_name=f"ai4rag_trial_{uuid4().hex}")
+                    change = dict(change, new=layout)
+                    index_job = dict(operation="build", parent=str(kit / "agent_config.json"), layout=layout,
+                                     documents=[(k, str(p)) for k, p in source_kit.extraction_files(bundle)],
+                                     receipt=str(temp / f"{name}-owner.json"))
+                    cleanup.callback(discard_layout, index_job)
                 variants[name] = changed_config(config, change)
                 directory = output / "patterns" / name
                 directory.mkdir(parents=True)
                 write_json(directory / "agent_config.json", variants[name])
                 report["trials"].append({"name": name, "parent": winner.pattern.name, "change": change})
-                candidate = measure("development", name, dev)
+                try:
+                    if index_job:
+                        step = f"building the Milvus collection for {name}"
+                        report["status"] = step
+                        save()
+                        report["trials"][-1]["index_build"] = run([], None, index_job=index_job)
+                    candidate = measure("development", name, dev)
+                except UnavailableLayout as exc:
+                    report["trials"][-1]["skipped"] = str(exc)
+                    save()
+                    continue
                 cmp = comparison(baseline, candidate, objective)
+                if action == agent_trials.REBUILD:
+                    cmp["rebuild_evidence"] = rebuild_evidence(bundle, plan, baseline, candidate, change["value"])
                 report["comparisons"][f"development-{name}"] = cmp
-                qualifies = _source_gain(cmp, candidate) if name == source_kit.TRIAL else True
+                qualifies = _eligible(name, cmp, candidate)
                 if qualifies and candidate["means"][objective] > best_score:
                     best, best_score = name, candidate["means"][objective]
                 save()
@@ -247,12 +316,18 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                 validation = [dict(question_id=str(i), question=r["question"], ground_truths=r["correct_answers"],
                                    ground_truths_context_ids=r["correct_answer_document_keys"]) for i, r in enumerate(held)]
                 original = measure("validation", "original", validation)
-                candidate = measure("validation", best, validation)
-                test = comparison(original, candidate, objective)
-                report["comparisons"][f"validation-{best}"] = test
-                qualifies = _source_gain(test, candidate) if best == source_kit.TRIAL else True
-                if not qualifies or test["delta"][objective] <= 0:
+                try:
+                    candidate = measure("validation", best, validation)
+                except UnavailableLayout as exc:
+                    selected_trial = next(t for t in report["trials"] if t["name"] == best)
+                    selected_trial["skipped"] = f"Validation: {exc}"
                     best = "original"
+                else:
+                    test = comparison(original, candidate, objective)
+                    report["comparisons"][f"validation-{best}"] = test
+                    qualifies = _eligible(best, test, candidate)
+                    if not qualifies or test["delta"][objective] <= 0:
+                        best = "original"
             if best == "original":
                 report.update(status="Keep the original pattern. The trial did not establish a gain.",
                               kit="starter_kit.zip")
@@ -267,6 +342,8 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                 report.update(status=status, kit=name)
             report["selected"] = best
             save()
+            if best != "original":
+                retained.add(variants[best]["vector_store"]["collection_name"])
     except (OSError, ValueError, KeyError, BadZipFile) as exc:
         report["status"] = f"Stopped while {step}. {exc}"
         save()
@@ -282,8 +359,9 @@ def main(argv=None):
     parser.add_argument("--plan-only", action="store_true", help="Write the evidence and proposed changes offline")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--autonomous", action="store_true",
-                      help="Have the optimizer choose up to two trials using feedback from the evaluator")
-    mode.add_argument("--trial", choices=[COMPLETENESS_TRIAL, source_kit.TRIAL], help="Evaluate only the named change to the winner")
+                      help=f"Have the optimizer choose up to {MAX_TRIALS} trials using feedback from the evaluator")
+    mode.add_argument("--trial", choices=[COMPLETENESS_TRIAL, source_kit.TRIAL, *agent_trials.TOOLS],
+                      help="Evaluate only the named change to the winner")
     args = parser.parse_args(argv)
     try:
         if not args.env_file.exists() and args.env_file != Path(".env"):
