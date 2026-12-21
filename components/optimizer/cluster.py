@@ -36,9 +36,11 @@ def pack(root, validation, destination, trial=None):
     if config["vector_store"]["provider_type"] != "milvus":
         raise ValueError("This cluster component currently supports Milvus-backed patterns")
     paths = {bundle.root / a.path for a in bundle.artifacts.values()} | {kit}
-    trace = bundle.root / Path(bundle.artifacts[winner.pattern_ref.artifact_id].path).with_name("conversations.json")
-    if trace.is_file():
-        paths.add(trace)
+    for candidate in bundle.candidates:
+        pattern_path = bundle.root / bundle.artifacts[candidate.pattern_ref.artifact_id].path
+        trace = pattern_path.with_name("conversations.json")
+        if trace.is_file():
+            paths.add(trace)
     if trial in (None, source_kit.TRIAL, agent_trials.REBUILD):
         paths.update(path for _, path in source_kit.extraction_files(bundle))
     with tarfile.open(destination, "w:gz", dereference=True) as archive:

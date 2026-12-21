@@ -1,14 +1,14 @@
 # Auto-analyzer POC
 
 After AutoRAG ranks its patterns, the optional **Analyze Experiment** task takes the
-winning agentic RAG starter kit and tests whether one change improves the experiment's
-optimization metric. The final task publishes a deployable kit and the evidence for
+full leaderboard and asks the MaaS optimizer to choose **a parent pattern and a change**
+for each trial. A lower-ranked pattern can earn the deployable kit. The final task publishes a deployable kit and the evidence for
 choosing it. A validated upgrade also appears in AutoRAG **Results**, where users can
 select **Try this pattern**.
 
 ## How the final pipeline task works
 
-![Data flow from the winning kit, saved answers and extracted documents through tool eligibility, evidence-based proposals, trial feedback, held-out validation and publication. The Summit example compares five measured trials.](docs/autorag-analyzer-flow.png)
+![Data flow from all leaderboard patterns through per-pattern tool selection, trial feedback, held-out validation and publication. The Summit example compares five measured trials.](docs/autorag-analyzer-flow.png)
 
 [Download the optimizer decision diagram (PDF)](docs/autorag-analyzer-flow.pdf)
 
@@ -17,19 +17,21 @@ select **Try this pattern**.
    The launcher uploads them to a fresh OpenShell sandbox. To supply a holdout, set
    `analyzer_validation_key` to the object key of a benchmark with new questions about
    the same corpus in the test-data bucket. Leave it blank to run development trials only.
-2. **Establish the baseline.** The worker verifies that the kit matches the winning pattern
-   and that its evaluator reproduces the archived scores from the saved answers. It then
-   runs the original kit on the experiment benchmark to generate fresh answers. Model
-   outputs can vary between runs, so these fresh scores are the baseline for each trial.
-3. **Evaluate patterns.** Each trial starts from the original kit and changes one thing.
-   The kit's RAG agent answers the same development questions. The evaluator scores its
-   answers against the references. The MaaS optimizer chooses its next trial using
-   structured evidence and the measured results so far. The worker writes `report.md`
-   for the user as results arrive.
-4. **Publish results.** Only the highest-scoring eligible challenger that beats the fresh
-   baseline advances to validation. With a holdout, the worker runs both the original and
-   that challenger on the unseen questions. The launcher collects the results and deletes
-   the sandbox. KFP publishes the kit, report and leaderboard.
+2. **Read the leaderboard.** The optimizer receives every exported row with its rank, objective
+   and metric scores. For each eligible row it also sees the model and retrieval settings,
+   weak-answer counts and available tools. The worker uses the rank-one starter kit as
+   the shared runtime and reconstructs each compatible parent from its exported settings.
+   Rows with incompatible runtimes, connections or benchmark records remain visible with a reason.
+3. **Choose a pattern and an action.** For example, a lower-ranked pattern with good retrieved
+   evidence and incomplete answers might benefit from a reader change. The optimizer returns
+   the parent name, tool, value and reason. Each trial starts from that parent's original
+   configuration. The worker checks evaluator replay, measures the original winner and measures
+   each additional parent only when selected. All development trials use the same questions.
+   The optimizer can switch parents after seeing the results or stop early.
+4. **Select one deployable kit.** The highest-scoring eligible trial must beat both its own fresh
+   parent and the original leaderboard winner on development. With a holdout, only that finalist
+   advances and must beat both on the unseen questions. A failed comparison keeps the original
+   winner deployable. Each trial's report and leaderboard row identify its actual parent.
 
 The pipeline supports the `speed` preset with MaaS and Milvus. Select a pipeline version
 containing the task and set `analyze_experiment=true` (or `ANALIZE_EXPERIMENT=True` in
@@ -41,18 +43,17 @@ service-account pull-secret links.
 
 ### Optimizer tools
 
-The worker inspects the exported kit, search space and corpus to determine which tools
-and values it can execute. If a passage retrieved for a weak answer has a
-recoverable Docling continuation, the worker schedules `source-passages` first.
-For the remaining slots, the optimizer gets counts of missing reference terms inside
-and outside the retrieved passages, the current settings, available choices and prior
-trial deltas. Reference answers and holdout questions stay with the evaluator.
-The model proposes one action, value and reason. The worker checks the proposal and
-rejects unsupported or repeated changes.
+The worker filters tools for each parent using its exported configuration, search space and
+corpus. A matched Docling continuation makes `source-passages` available on that parent.
+For an export containing just one pattern, an applicable source repair still gets the
+first slot. The proposer receives counts of missing terms inside and outside retrieved
+passages and the prior trial scores. Reference answers and validation questions stay with
+the evaluator. The worker checks the choice against that parent's menu and rejects repeated
+edits to the same parent.
 
 | Tool | What it changes | When to try it |
 | --- | --- | --- |
-| `source-passages` | Restores a cut-off passage from its source within the original text budget. | A saved passage ends just before a relevant continuation. Automatic first trial when applicable, also available manually. |
+| `source-passages` | Restores a cut-off passage from its source within the original text budget. | A saved passage ends just before a relevant continuation. Offered for the matching parent and available manually. |
 | `prompt` | Appends a general instruction to the existing system prompt. | Retrieved text contains the evidence, but the answer omits requested details. |
 | `answer-completeness` | Adds a fixed instruction to explain each requested role or relationship. | Isolate an incomplete answer with the supporting facts already present. Manual trial only. |
 | `select-evidence` | Selects verbatim quotes from retrieved passages and preserves their document IDs. | Useful details reach the reader but get lost in surrounding text. |
@@ -65,8 +66,8 @@ rejects unsupported or repeated changes.
 | `stop` | Ends the search and lets the worker evaluate the best eligible result. | The evidence and earlier trials give no reason to test another change. |
 
 The optimizer aims for three distinct trials when justified and has **five slots total**,
-including the automatic first trial. Each fresh rebuild costs a full corpus embedding
-pass. After the first rebuild, two conditions must hold for the worker to offer another.
+shared across all parents. Each fresh rebuild costs a full corpus embedding
+pass. After the first rebuild, two conditions must hold before another size is offered for that parent.
 
 - Every applicable reader tool (`select-evidence` and `rerank-shortlist`) has a measured
   development result.
@@ -131,7 +132,7 @@ shipped and the challenger was provisional, see the [earlier PatternA run](#summ
 
 1. Set `ANALYZER_ARTIFACTS` to the downloaded run folder and `ANALYZER_OUTPUT` to a
    separate results directory in `.env`. Run `uv run auto-analyzer tune --plan-only`
-   to inspect the winner, weak answers and available tools offline.
+   to inspect the leaderboard, parent eligibility and the winner’s offline diagnosis.
 2. For a live OpenShell run, configure the winner's collection and model endpoints,
    build the launcher and run `uv run --python 3.12 components/optimizer/cluster.py run`.
    Supply `ANALYZER_VALIDATION_BENCHMARK` as a local file to evaluate a development

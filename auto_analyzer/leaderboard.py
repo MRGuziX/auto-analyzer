@@ -23,7 +23,7 @@ def write_leaderboard(output, bundle, facts, winner, report):
         name = trial["name"]
         result = report["comparisons"].get("development-" + name)
         if result:
-            row = {"pattern": name, "origin": "generated", "parent": winner.pattern.name,
+            row = {"pattern": name, "origin": "generated", "parent": trial["parent"],
                    "score": result["candidate"][facts.objective], "metrics": result["candidate"],
                    "delta_vs_fresh_parent": result["delta"][facts.objective],
                    "config": f"patterns/{name}/agent_config.json", "change": trial["change"]}
@@ -33,9 +33,11 @@ def write_leaderboard(output, bundle, facts, winner, report):
         row["rank"] = i + 1 if row["score"] is not None else None
     validation = {k: v for k, v in report["comparisons"].items() if k.startswith("validation-")}
     selected = report.get("selected")
+    parent = report.get("selected_parent", winner.pattern.name)
+    fresh = report.get("fresh_parent_scores", {}).get(parent, report.get("fresh_baseline"))
     board = {"objective": facts.objective, "evaluator": facts.objective_evaluator, "split": "development",
              "run_id": bundle.run_id, "questions": len(bundle.benchmark), "patterns": rows, "validation": validation,
-             "fresh_parent": report.get("fresh_baseline"),
+             "fresh_parent": fresh, "parent": parent, "experiment_winner": winner.pattern.name,
              "selected": winner.pattern.name if selected == "original" else selected, "status": report["status"]}
     write_json(output / "leaderboard.json", board)
     lines = ["<!doctype html><html lang=en><meta charset=utf-8><title>RAG pattern leaderboard</title>",
@@ -52,7 +54,7 @@ def write_leaderboard(output, bundle, facts, winner, report):
         lines.append("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in cells) + "</tr>")
     lines.append("</tbody></table>")
     if board["fresh_parent"]:
-        lines.append(f"<p>Fresh {escape(winner.pattern.name)} · "
+        lines.append(f"<p>Fresh {escape(parent)} · "
                      f"{board['fresh_parent'][facts.objective]:.4f}</p>")
     if board["selected"]:
         label = "Provisional candidate" if report.get("kit") == "provisional-starter_kit.zip" else "Returned pattern"

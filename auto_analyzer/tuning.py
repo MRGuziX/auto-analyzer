@@ -1,4 +1,4 @@
-"""Select an exported winner and identify single-setting trials from its weak answers."""
+"""Read exported pattern settings and identify trials from weak development answers."""
 
 from copy import deepcopy
 import json
@@ -29,14 +29,19 @@ def select_winner(bundle):
     if best is None:
         raise ValueError("No pattern has a complete, consistently scored optimization objective")
     winner = next(c for c in bundle.candidates if c.pattern.name == best.name)
-    metrics = {(m.evaluator, m.name) for m in winner.pattern.evaluation.metrics}
+    validate_benchmark(bundle, winner)
+    return facts, winner
+
+
+def validate_benchmark(bundle, candidate):
+    metrics = {(m.evaluator, m.name) for m in candidate.pattern.evaluation.metrics}
     if metrics != {(e, m) for e, names in METRICS.items() for m in names}:
         raise ValueError("Live tuning supports AI4RAG's three Unitxt metrics and their overall score")
-    if (len({question_key(e.row.question) for e in winner.examples}) != len(bundle.benchmark)
-            or len(winner.examples) != len(bundle.benchmark)
-            or any(not e.gold_document_keys or not e.row.correct_answers for e in winner.examples)):
-        raise ValueError("Every winner answer must match a unique benchmark question with references and source keys")
-    return facts, winner
+    if (len({question_key(e.row.question) for e in candidate.examples}) != len(bundle.benchmark)
+            or len(candidate.examples) != len(bundle.benchmark)
+            or any(e.benchmark_ref is None or not e.gold_document_keys or not e.row.correct_answers
+                   for e in candidate.examples)):
+        raise ValueError("Every candidate answer must match a unique benchmark question with references and source keys")
 
 
 def read_kit(bundle, winner):
@@ -137,7 +142,7 @@ def make_plan(bundle, facts, winner, config, trial=None):
     return {"pattern": winner.pattern.name, "source_run": bundle.run_id,
             "parent_chunking": winner.pattern.settings.get("chunking"), "milvus_layouts": layouts,
             "milvus_actions": offered_actions(config, layouts) if trial is None else {},
-            "objective": facts.objective, "exported_score": facts.candidates[0].objective_score,
+            "objective": facts.objective, "exported_score": next(c.objective_score for c in facts.candidates if c.name == winner.pattern.name),
             "development_questions": len(winner.examples), "evidence": cases, "changes": changes}
 
 
@@ -167,10 +172,24 @@ def comparison(original, candidate, objective):
 def markdown(report):
     from .report import _text
     p = report["plan"]
-    lines = ["# Winning pattern trial", "",
+    lines = ["# AutoRAG pattern trials", "",
              f"**{_text(p['pattern'])}** scored **{p['exported_score']:.4f}** on the exported "
              f"{_text(p['objective'])} objective ({p['development_questions']} questions).", "",
-             report["status"], "", "## Proposed changes", ""]
+             report["status"]]
+    if len(report.get("leaderboard", [])) > 1:
+        lines += ["", "## Leaderboard available to the optimizer", "",
+                  "| Pattern | Exported objective | Trial eligibility |", "| --- | ---: | --- |"]
+        unavailable = report.get("unavailable_parents", {})
+        for row in report["leaderboard"]:
+            reason = unavailable.get(row["pattern"]) or row.get("unavailable") or ", ".join(row["tools"])
+            score = "—" if row["score"] is None else f"{row['score']:.4f}"
+            lines.append(f"| {_text(row['pattern'])} | {score} | {_text(reason)} |")
+        lines += ["", f"Original deployable winner: **{_text(report['experiment_winner'])}**."]
+        if gate := report.get("validation_vs_experiment_winner"):
+            objective = p["objective"]
+            lines.append(f"Holdout against the original winner: {gate['baseline'][objective]:.4f} → "
+                         f"{gate['candidate'][objective]:.4f}.")
+    lines += ["", f"## Planned changes for {_text(p['pattern'])}", ""]
     for name, change in p["changes"].items():
         new = (change["new"].removeprefix(change["old"].rstrip()).strip()
                if change["field"] == "prompts.system_message" else f"{change['old']} → {change['new']}")
@@ -218,6 +237,9 @@ def markdown(report):
         for k, delta in result["delta"].items():
             lines.append(f"| {k} | {result['baseline'][k]:.4f} | {result['candidate'][k]:.4f} | {delta:+.4f} |")
         lines += ["", f"{result['wins']} improved, {result['ties']} tied, {result['losses']} regressed.", ""]
+        if "delta_vs_experiment_winner" in result:
+            lines.append(f"Parent **{_text(result['parent'])}**. Change against fresh "
+                         f"**{_text(report['experiment_winner'])}**: {result['delta_vs_experiment_winner']:+.4f}.")
         elapsed = result.get("generation_seconds", {})
         if usage := result.get("passage_tool_usage"):
             lines.append(f"The passage tool made {usage['model_calls']} model calls and changed the passages "
@@ -245,8 +267,10 @@ def markdown(report):
         lines += ["", "## Evaluated changes", ""]
         for trial in report["trials"]:
             change = trial["change"]
-            lines.append(f"- **{_text(trial['name'])}** · `{change['field']}` · {_text(change['why'])} "
-                         f"[Configuration](patterns/{trial['name']}/agent_config.json)")
+            lines.append(f"- **{_text(trial['name'])}** · {_text(trial['parent'])} · `{change['field']}` · "
+                         f"{_text(change['why'])}")
+            if trial['parent'] not in report.get("unavailable_parents", {}):
+                lines[-1] += f" [Configuration](patterns/{trial['name']}/agent_config.json)"
             if trial.get("skipped"):
                 lines.append(f"  Skipped · {_text(trial['skipped'])}")
     if report.get("stop_reason"):

@@ -15,11 +15,11 @@ Download one completed experiment into a folder such as `experiments_artifacts/s
 
 | Input inside the run | Purpose |
 | --- | --- |
-| `rag-templates-optimization/*/rag_patterns/*/{pattern.json,evaluation_results.json}` | Rank patterns by the run's objective and inspect the winner's saved answers and passages. |
+| `rag-templates-optimization/*/rag_patterns/*/{pattern.json,evaluation_results.json}` | Rank patterns by the run's objective and inspect each pattern’s saved answers and passages. |
 | `rag-templates-optimization/*/starter_kit/starter_kit.zip` | Reproduce the winning agent and build a challenger from it. |
 | `documents-discovery/*/test_data` and `discovered_documents/documents_descriptor.json` under the same artifact ID | Match questions, references and original document keys. |
 | `text-extraction/*/extracted_text/<document-key>.json` | Build the source-passage lookup from Docling. For this trial the extraction files supply the corpus text. |
-| `search-space-preparation/*/search_space_report` and the winner's `conversations.json`, when available | Identify supported retrieval depths and inspect follow-up searches. |
+| `search-space-preparation/*/search_space_report` and each pattern’s `conversations.json`, when available | Identify supported retrieval depths and inspect follow-up searches. |
 
 For a **validated** kit, prepare a separate JSON array in the same format as `test_data`. Each row needs a question, nonempty `correct_answers`, and `correct_answer_document_keys` from this corpus. Use previously unseen questions and check for paraphrases of the development questions. Auto-analyzer filters duplicates by normalized question text. Without this file, a development winner is provisional.
 
@@ -76,7 +76,7 @@ uv run --python 3.12 components/optimizer/cluster.py build
 uv run --python 3.12 components/optimizer/cluster.py run
 ```
 
-The autonomous run tries up to five changes to the exported winner. To test only the source repair, add `--trial source-passages` to the **run** command. If you pin `ANALYZER_LAUNCHER_IMAGE`, use the digest of the newly built launcher. The Summit workspace already has a launcher profile.
+The autonomous run chooses the parent and tool from the full leaderboard for each of up to five trials. To test only the source repair, add `--trial source-passages` to the **run** command. If you pin `ANALYZER_LAUNCHER_IMAGE`, use the digest of the newly built launcher. The Summit workspace already has a launcher profile.
 
 ```bash
 uv run --python 3.12 components/optimizer/cluster.py run \

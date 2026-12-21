@@ -1,4 +1,4 @@
-"""Try one change at a time on the best pattern from a local AutoRAG export."""
+"""Test changes to patterns on an exported AutoRAG leaderboard."""
 
 import argparse
 from contextlib import ExitStack
@@ -21,7 +21,8 @@ from .improve import _holdout, write_json
 from .leaderboard import write_leaderboard
 from .optimizer import MAX_TRIALS, propose
 from .passage_boundaries import inspect_boundaries
-from .rebuild_policy import rebuild_evidence, trial_offers
+from .rebuild_policy import rebuild_evidence
+from .pattern_search import parent_offers, search_parents
 from . import agent_trials, passage_tools, source_kit
 from .trial_runtime import UnavailableLayout
 from .tuning import COMPLETENESS_TRIAL, changed_config, comparison, make_plan, markdown, read_kit, select_winner
@@ -100,12 +101,19 @@ def _check_scorer(winner, measured):
         raise ValueError("The runtime evaluator did not reproduce the exported scores. Check evaluator versions.")
 
 
-def _publish(archive, destination, config, lock):
+def _publish(archive, destination, config, lock, *, winner, parent):
     with ZipFile(archive) as src, ZipFile(destination.with_suffix(".tmp"), "w") as dst:
         for member in src.infolist():
             data = src.read(member)
             if member.filename == "starter_kit/agent_config.json":
                 data = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode()
+            elif winner != parent and member.filename == "starter_kit/README.md":
+                title, newline, rest = data.decode().partition("\n")
+                data = (title.replace(f"`{winner}`", f"`{parent}`") + newline + rest).encode()
+            elif winner != parent and member.filename == "starter_kit/values.yaml":
+                lines = data.decode().splitlines(keepends=True)
+                data = "".join(f"nameOverride: {json.dumps(parent)}\n" if line.startswith("nameOverride:") else line
+                               for line in lines).encode()
             elif member.filename == "starter_kit/uv.lock" and lock.is_file():
                 data = lock.read_bytes()
             dst.writestr(member, data)
@@ -140,21 +148,31 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
         if trial not in actions:
             raise ValueError(f"{trial} is unavailable for this starter kit or corpus")
         plan["changes"] = {trial: agent_trials.change(trial, actions[trial][0], "Controlled trial on the exported winner.")}
-    source_index = None
+    leader = winner.pattern.name
     if plan_only or trial is None:
         plan["passage_boundaries"] = inspect_boundaries(bundle, winner, plan["evidence"])
-    has_split = trial is None and bool(plan["passage_boundaries"]["matches"]) and source_kit.supported(archive)
-    if trial == source_kit.TRIAL or has_split:
-        source_index = source_kit.make_index(bundle)
-        if trial == source_kit.TRIAL and (not source_index or not source_kit.supported(archive)):
-            raise ValueError("Source-passages requires Docling continuations and the agentic starter kit retriever")
+    parents = {leader: (winner, config, plan)}
+    board = []
+    if trial is None and (plan_only or decide):
+        parents, board = search_parents(bundle, facts, winner, archive, config, plan)
+    multiple = len(board) > 1
+    source_index = None
+    for _, _, parent_plan in parents.values():
+        matches = parent_plan.get("passage_boundaries", {}).get("matches")
+        if (trial == source_kit.TRIAL or matches) and source_kit.supported(archive):
+            if source_index is None:
+                source_index = source_kit.make_index(bundle)
+            parent_plan["source_repair"] = bool(source_index)
+    if trial == source_kit.TRIAL and not source_index:
+        raise ValueError("Source-passages requires Docling continuations and the agentic starter kit retriever")
     if source_index:
         plan["source_index"] = {"documents": len(source_index), "continuations": sum(map(len, source_index.values()))}
-        other = plan["changes"]
-        plan["changes"] = {source_kit.TRIAL: source_kit.proposed_change()}
-        if trial is None and other:
-            next_arm = "prompt" if "prompt" in other else next(iter(other))
-            plan["changes"][next_arm] = other[next_arm]
+        if plan.get("source_repair"):
+            other = plan["changes"]
+            plan["changes"] = {source_kit.TRIAL: source_kit.proposed_change()}
+            if trial is None and other:
+                next_arm = "prompt" if "prompt" in other else next(iter(other))
+                plan["changes"][next_arm] = other[next_arm]
     if output_root.resolve().is_relative_to(bundle.root):
         raise ValueError("Choose an output directory outside the source artifacts")
     output_root.mkdir(parents=True, exist_ok=True)
@@ -162,6 +180,19 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
     report = {"plan": plan, "status": "Plan only. Live evaluation is pending.", "comparisons": {},
               "source_kit_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "trials": [],
               "optimizer": trial or ("maas" if decide else "fixed trials")}
+
+    if board:
+        report.update(leaderboard=board, experiment_winner=leader, fresh_parent_scores={})
+        depths = facts.allowed_parameters.get("number_of_chunks", [])
+        for row in board:
+            if row["pattern"] in parents:
+                _, cfg, available = parents[row["pattern"]]
+                tools = ["prompt", *available["agent_tools"], *available["milvus_actions"]]
+                if any(depth != cfg["retrieval"]["number_of_chunks"] for depth in depths):
+                    tools.append("retrieval")
+                if available.get("source_repair"):
+                    tools.append(source_kit.TRIAL)
+                row["tools"] = tools
 
     def save():
         write_json(output / "report.json", report)
@@ -200,15 +231,6 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
             runners = {"original": run}
             archives = {"original": archive}
             locks = {"original": kit / "uv.lock"}
-            if source_index:
-                arm_folder = temp / "source-candidate"
-                arm_folder.mkdir()
-                source_archive = arm_folder / "source.zip"
-                source_kit.build_kit(archive, source_archive, source_index)
-                candidate_kit = _unpack(source_archive, arm_folder)
-                runners[source_kit.TRIAL] = runner_factory(candidate_kit, arm_folder, values)
-                archives[source_kit.TRIAL] = source_archive
-                locks[source_kit.TRIAL] = candidate_kit / "uv.lock"
             archived = _archive_rows(winner)
             step = "checking the evaluator against the saved answers"
             _check_scorer(winner, run(archived, None))
@@ -238,30 +260,46 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                 if job["layout"]["collection_name"] not in retained:
                     run([], None, index_job=dict(job, operation="drop"))
 
+            baselines = {leader: baseline}
+            parent_labels = {parent: f"parent-{i}" for i, parent in enumerate(parents, 1)}
+            parent_labels[leader] = "original"
+            for parent, (_, parent_config, _) in parents.items():
+                variants[parent_labels[parent]] = parent_config
+            if board:
+                report["fresh_parent_scores"][leader] = baseline["means"]
+            best_parent = leader
+
             def trials():
                 nonlocal step
                 if not decide:
                     yield from plan["changes"].items()
                     return
                 decisions = []
-                if source_index:
-                    change = plan["changes"][source_kit.TRIAL]
+                if not multiple and plan.get("source_repair"):
+                    change = dict(source_kit.proposed_change(), parent=leader)
                     decisions.append(change)
                     yield source_kit.TRIAL, change
                 for i in range(len(decisions), MAX_TRIALS):
                     step = f"choosing optimizer action {i + 1}"
-                    offers, rule = trial_offers(plan, report["trials"], report["comparisons"])
-                    decision_plan = dict(plan, agent_tools=offers, rebuild_rule=rule)
+                    options = parent_offers(parents, report)
+                    decision_plan = options[leader][1].copy()
+                    if board:
+                        decision_plan.update(parent_options=options, leaderboard=board,
+                                             fresh_parent_scores=report["fresh_parent_scores"])
                     decision = decide(config, facts.allowed_parameters.get("number_of_chunks", []), decision_plan,
                                       baseline, report["comparisons"], decisions, values)
+                    if decision.get("action") == "stop":
+                        report["stop_reason"] = decision["reason"]
+                        break
+                    parent = decision.get("parent", leader)
+                    if parent not in options:
+                        raise ValueError("The optimizer selected an unavailable parent")
+                    offers = options[parent][1]["agent_tools"]
                     if (decision.get("action") == agent_trials.REBUILD
                             and decision.get("value") not in offers.get(agent_trials.REBUILD, [])):
                         report["stop_reason"] = "The proposed rebuild size was unavailable under the rebuild rule."
                         break
                     decisions.append(decision)
-                    if decision.get("action") == "stop":
-                        report["stop_reason"] = decision["reason"]
-                        break
                     yield f"trial-{i + 1}", decision
                     if skipped := report["trials"][-1].get("skipped"):
                         decisions[-1] = dict(decision, skipped=skipped)
@@ -269,9 +307,41 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                     report["stop_reason"] = f"Reached the budget of {MAX_TRIALS} development trials."
 
             for name, change in trials():
+                parent = change.get("parent", leader)
+                candidate_parent, parent_config, parent_plan = parents[parent]
+                if multiple:
+                    change = dict(change, why=f"{parent} · {change['why']}")
+                attempt = {"name": name, "parent": parent, "change": change}
+                report["trials"].append(attempt)
+                if parent not in baselines:
+                    step = f"checking the archived answers for {parent}"
+                    try:
+                        _check_scorer(candidate_parent, run(_archive_rows(candidate_parent), None))
+                        baselines[parent] = measure("development", parent_labels[parent], dev)
+                    except ValueError as exc:
+                        attempt["skipped"] = str(exc)
+                        report.setdefault("unavailable_parents", {})[parent] = str(exc)
+                        save()
+                        continue
+                    report["fresh_parent_scores"][parent] = baselines[parent]["means"]
                 action = change.get("action")
                 index_job = None
-                if action in passage_tools.PROMPTS:
+                if action == source_kit.TRIAL:
+                    if not source_index or not parent_plan.get("source_repair"):
+                        raise ValueError("Source repair is unavailable for this pattern")
+                    if source_kit.TRIAL not in runners:
+                        arm_folder = temp / "source-candidate"
+                        arm_folder.mkdir()
+                        source_archive = arm_folder / "source.zip"
+                        source_kit.build_kit(archive, source_archive, source_index)
+                        candidate_kit = _unpack(source_archive, arm_folder)
+                        runners[source_kit.TRIAL] = runner_factory(candidate_kit, arm_folder, values)
+                        archives[source_kit.TRIAL] = source_archive
+                        locks[source_kit.TRIAL] = candidate_kit / "uv.lock"
+                    runners[name] = runners[source_kit.TRIAL]
+                    archives[name] = archives[source_kit.TRIAL]
+                    locks[name] = locks[source_kit.TRIAL]
+                elif action in passage_tools.PROMPTS:
                     arm = temp / name
                     arm.mkdir()
                     archives[name] = arm / "reader.zip"
@@ -281,18 +351,19 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                     locks[name] = candidate_kit / "uv.lock"
                 elif action == agent_trials.REBUILD:
                     layout = dict(method="recursive", chunk_size=change["value"],
-                                  chunk_overlap=plan["parent_chunking"]["chunk_overlap"],
+                                  chunk_overlap=parent_plan["parent_chunking"]["chunk_overlap"],
                                   collection_name=f"ai4rag_trial_{uuid4().hex}")
-                    change = dict(change, new=layout)
-                    index_job = dict(operation="build", parent=str(kit / "agent_config.json"), layout=layout,
+                    change = dict(change, new=layout, old=parent_plan["parent_chunking"])
+                    attempt["change"] = change
+                    parent_path = temp / f"{parent_labels[parent]}.json"
+                    index_job = dict(operation="build", parent=str(parent_path), layout=layout,
                                      documents=[(k, str(p)) for k, p in source_kit.extraction_files(bundle)],
                                      receipt=str(temp / f"{name}-owner.json"))
                     cleanup.callback(discard_layout, index_job)
-                variants[name] = changed_config(config, change)
+                variants[name] = changed_config(parent_config, change)
                 directory = output / "patterns" / name
                 directory.mkdir(parents=True)
                 write_json(directory / "agent_config.json", variants[name])
-                report["trials"].append({"name": name, "parent": winner.pattern.name, "change": change})
                 try:
                     if index_job:
                         step = f"building the Milvus collection for {name}"
@@ -304,29 +375,40 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                     report["trials"][-1]["skipped"] = str(exc)
                     save()
                     continue
-                cmp = comparison(baseline, candidate, objective)
+                cmp = comparison(baselines[parent], candidate, objective)
                 if action == agent_trials.REBUILD:
-                    cmp["rebuild_evidence"] = rebuild_evidence(bundle, plan, baseline, candidate, change["value"])
+                    cmp["rebuild_evidence"] = rebuild_evidence(
+                        bundle, parent_plan, baselines[parent], candidate, change["value"])
                 report["comparisons"][f"development-{name}"] = cmp
-                qualifies = _eligible(name, cmp, candidate)
-                if qualifies and candidate["means"][objective] > best_score:
-                    best, best_score = name, candidate["means"][objective]
+                cmp["parent"] = parent
+                if multiple:
+                    cmp["delta_vs_experiment_winner"] = round(candidate["means"][objective] - baseline["means"][objective], 4)
+                qualifies = _eligible(action or name, cmp, candidate)
+                if qualifies and cmp["delta"][objective] > 0 and candidate["means"][objective] > best_score:
+                    best, best_parent, best_score = name, parent, candidate["means"][objective]
                 save()
             if best != "original" and held:
                 validation = [dict(question_id=str(i), question=r["question"], ground_truths=r["correct_answers"],
                                    ground_truths_context_ids=r["correct_answer_document_keys"]) for i, r in enumerate(held)]
                 original = measure("validation", "original", validation)
                 try:
+                    paired_parent = (original if best_parent == leader else
+                                     measure("validation", parent_labels[best_parent], validation))
                     candidate = measure("validation", best, validation)
                 except UnavailableLayout as exc:
                     selected_trial = next(t for t in report["trials"] if t["name"] == best)
                     selected_trial["skipped"] = f"Validation: {exc}"
                     best = "original"
                 else:
-                    test = comparison(original, candidate, objective)
+                    test = comparison(paired_parent, candidate, objective)
+                    test["parent"] = best_parent
+                    if best_parent != leader:
+                        report["validation_vs_experiment_winner"] = comparison(original, candidate, objective)
                     report["comparisons"][f"validation-{best}"] = test
-                    qualifies = _eligible(best, test, candidate)
-                    if not qualifies or test["delta"][objective] <= 0:
+                    change = next(t["change"] for t in report["trials"] if t["name"] == best)
+                    qualifies = _eligible(change.get("action") or best, test, candidate)
+                    if (not qualifies or test["delta"][objective] <= 0
+                            or candidate["means"][objective] <= original["means"][objective]):
                         best = "original"
             if best == "original":
                 report.update(status="Keep the original pattern. The trial did not establish a gain.",
@@ -338,9 +420,19 @@ def tune(artifacts, output_root, values, plan_only=False, runner_factory=_runner
                 name = "starter_kit.zip" if held else "provisional-starter_kit.zip"
                 _publish(archives.get(best, archive), output / name, variants[best],
                          Path(values["ANALYZER_RUNTIME_LOCK"]) if values.get("ANALYZER_RUNTIME_LOCK")
-                         else locks.get(best, kit / "uv.lock"))
+                         else locks.get(best, kit / "uv.lock"), winner=leader, parent=best_parent)
+                report["selected_parent"] = best_parent
+                if held:
+                    # The KFP promotion contract reads the promoted parent from plan.pattern.
+                    report["plan"] = parents[best_parent][2]
+                    report["fresh_baseline"] = baselines[best_parent]["means"]
                 report.update(status=status, kit=name)
             report["selected"] = best
+            if multiple and any(t["change"].get("action") == agent_trials.REBUILD and
+                                t["parent"] != report["plan"]["pattern"] for t in report["trials"]):
+                # Older KFP publishers use a single starting chunk size for every rebuild.
+                # The leaderboard and each measured rebuild retain their exact parent layout.
+                report["plan"] = dict(report["plan"], parent_chunking=None)
             save()
             if best != "original":
                 retained.add(variants[best]["vector_store"]["collection_name"])
