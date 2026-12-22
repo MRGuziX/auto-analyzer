@@ -56,8 +56,9 @@ def source_run(tmp_path):
     return root, archive, rows
 
 
-@pytest.mark.parametrize("holdout_uses_passage", [True, False])
-def test_source_kit_through_selection_and_publication(tmp_path, holdout_uses_passage):
+@pytest.mark.parametrize("replay_uses_passage", [True, False])
+@pytest.mark.usefixtures("offline_ragas")
+def test_source_kit_through_selection_and_publication(tmp_path, replay_uses_passage):
     root, archive, rows = source_run(tmp_path)
     called = []
     def factory(kit, temp, values):
@@ -67,26 +68,29 @@ def test_source_kit_through_selection_and_publication(tmp_path, holdout_uses_pas
                 return {"cases": [dict(q, scores={m["name"]: m["score"] for m in row["metrics"]})
                                   for q, row in zip(questions, rows, strict=True)],
                         "means": dict(overall_score=.5, answer_correctness=0, faithfulness=1, context_correctness=.5)}
-            validation = questions[0]["question"] == "Validation question?"
             changed = source.is_file()
+            validation = (changed, False) in called
             called.append((changed, validation))
             score = .7 if changed else .5
-            used = changed and (not validation or holdout_uses_passage)
+            used = changed and (not validation or replay_uses_passage)
             return {"cases": [dict(q, scores={"overall_score": score}, source_passages_used=int(used)) for q in questions],
                     "means": {"overall_score": score}}
         return run
 
     plan = tune(root, tmp_path / "plans", {}, plan_only=True)
     assert list(plan["plan"]["changes"]) == [source_kit.TRIAL, "prompt"]
-    settings = dict(MAAS_BASE_URL="test", MILVUS_URI="test", ANALYZER_VALIDATION_BENCHMARK=str(tmp_path / "pool.json"))
-    def stop(config, depths, plan, baseline, comparisons, decisions, values):
-        assert decisions[0]["action"] == source_kit.TRIAL and "development-source-passages" in comparisons
+    settings = dict(MAAS_BASE_URL="https://example.test", MILVUS_URI="test")
+    def choose(config, depths, plan, baseline, comparisons, decisions, values):
+        if not decisions:
+            assert plan["parent_options"]["Winner"][1]["agent_tools"][source_kit.TRIAL] == [True]
+            return source_kit.proposed_change()
+        assert decisions[0]["action"] == source_kit.TRIAL and "development-trial-1" in comparisons
         return dict(action="stop", reason="Measured the structural change")
-    report = tune(root, tmp_path / "out", settings, runner_factory=factory, decide=stop)
+    report = tune(root, tmp_path / "out", settings, runner_factory=factory, decide=choose)
     assert called == [(False, False), (True, False), (False, True), (True, True)]
     target = next((tmp_path / "out").rglob("starter_kit.zip"))
-    if holdout_uses_passage:
-        assert report["selected"] == source_kit.TRIAL
+    if replay_uses_passage:
+        assert report["selected"] == "trial-1"
         with ZipFile(target) as kit:
             assert b"from .source_retriever import initialize_retriever" in kit.read(source_kit.PACKAGE + "agent.py")
             assert b"traces and logs" in kit.read(source_kit.PACKAGE + "source_passage_index.py")

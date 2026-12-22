@@ -32,18 +32,18 @@ Each trial starts from the original `agent_config.json`. The report records the 
 | Cover missing details | Append an instruction to `prompts.system_message` asking the agent to answer each part, preserve supported names and quantities, and identify missing evidence. | A response may leave out a requested fact even though the retrieved text contains it. The original prompt and language instructions still apply. |
 | Complete a source passage | Bundle the source lookup and change the Python retriever used by the agent. Restore a matched paragraph's continuation within the original text byte count. | The correct document may rank highly while the passage ends before the requested details. |
 
-Run the original and applicable variants on the same questions against the same model and collection. Capture fresh answers **and** the passages each received. Select on the development questions. If a separate benchmark is available, compare the selected variant and original once on those fresh questions. A development-only gain is provisional. If the candidate fails to improve, keep the original kit.
+Run the original and applicable variants on the same questions against the same model and collection. Capture fresh answers **and** the passages each received. Select on the development questions. Confirm the finalist against fresh runs of its parent and the original winner on those same questions. If the candidate fails to improve, keep the original kit.
 
 The earlier Summit experiment used a session-specific index and an extractive reader. Its **0.8697** development score belongs to that experiment. Retrieval-depth and prompt changes need their own measurements. [Earlier experiment](docs/index-improvement.md)
 
 ## Run it
 
-Copy `.env.example` to `.env` on first setup. Set `ANALYZER_ARTIFACTS` to the downloaded run directory and `ANALYZER_OUTPUT` to the parent directory for reports. The optional `ANALYZER_VALIDATION_BENCHMARK` points to a local JSON file in the same format as `test_data`. The command filters repeated questions by normalized text. Check for semantic paraphrases when assembling your pool.
+Copy `.env.example` to `.env` on first setup. Set `ANALYZER_ARTIFACTS` to the downloaded run directory and `ANALYZER_OUTPUT` to the parent directory for reports. Trials and confirmation use the exported benchmark automatically.
 
 ```bash
 uv run auto-analyzer tune --plan-only
 uv run auto-analyzer tune
-uv run auto-analyzer tune --autonomous
+uv run --group ragas auto-analyzer tune --autonomous
 ```
 
 For a single controlled comparison, use `uv run auto-analyzer tune --trial answer-completeness`.
@@ -63,7 +63,7 @@ locally or pass `--trial source-passages` to `components/optimizer/cluster.py ru
 The candidate uses the original collection and an additional source lookup
 packaged inside the starter kit. On a matching live query it restores the
 continuation before the LLM receives its passages. The default optimizer
-tries this repair first when the local evidence identifies a recoverable split
+can select this repair when the local evidence identifies a recoverable split
 and the exported retriever supports the adapter. The report shows the number
 of questions on which reconstructed evidence actually reached the reader.
 
@@ -73,9 +73,9 @@ This first version accepts completed agentic runs with the three Unitxt metrics 
 
 By default, uv prepares the kit's declared Python dependencies in a temporary environment and the evaluator checks that they reproduce the archived scores. For an already provisioned runtime, set `ANALYZER_RUNTIME_PYTHON` to that Python executable. In that case, align the deployment dependencies with the runtime versions listed in the results. The run4 kit's original lock records AI4RAG 0.18.0 while its project declares >=0.25.4.
 
-Each invocation prints a new report path. `report.md` explains the changes and comparisons. `report.json` includes exact config values, selection evidence and paired deltas. Each evaluated arm also saves its answers, retrieved passages, references and metric scores. A development-only winner produces `provisional-starter_kit.zip`. A validated winner produces `starter_kit.zip`; when the original wins, this file contains the original kit. The default runtime includes its resolved lock in a changed kit. Use the selected kit's tested dependency versions when deploying.
+Each invocation prints a new report path. `report.md` explains the changes and comparisons. `report.json` includes exact config values, selection evidence and paired deltas. Each evaluated arm also saves its answers, retrieved passages, references and metric scores. The returned `starter_kit.zip` contains the confirmed upgrade or the original winner. The default runtime includes its resolved lock in a changed kit. Use the selected kit's tested dependency versions when deploying.
 
-For the optional Ragas and model-written diagnosis, run `uv run --group ragas auto-analyzer --no-compare-runs --ragas --no-facts-only` on the same export with your MaaS settings. The tuning report uses the full paired Unitxt evaluation to select the returned kit.
+Autonomous tuning generates a Ragas diagnosis first. Open `diagnosis/ragas-report.md` inside the trial results to see the evidence the agent received. For the standalone report on a downloaded export, run `uv run --group ragas auto-analyzer --no-compare-runs --ragas --no-facts-only`. The paired benchmark replay selects the returned kit.
 
 ## Run the optimizer inside OpenShell on OpenShift
 
@@ -83,11 +83,11 @@ The integrated KFP task and the standalone cluster runner both create one tempor
 
 | Part | What it receives | What it produces |
 | --- | --- | --- |
-| Optimizer | A JSON summary of the objective, baseline scores, weak-case counts, current prompt, allowed retrieval depths and previous trials | The MaaS model proposes a retrieval depth, a general prompt addition, or stopping. The worker can schedule source-passage repair first when a saved passage has a recoverable continuation. |
+| Optimizer | The original leaderboard, Ragas checks and diagnostic findings, per-parent tools, and results of earlier trials | The MaaS model chooses a parent, an available action and optionally a metric to preserve. It can stop early. |
 | Winning kit's RAG agent | A benchmark question and the original or candidate configuration | An answer and the passages retrieved from the original Milvus collection, with the source continuation when the repair applies. |
 | Evaluator | Answers, retrieved passages, reference answers and expected document keys | Paired scores for each trial and a selection decision. The worker writes the plan and measurements to `report.md` and `report.json` as the run progresses. |
 
-Each candidate starts from the original winning kit. The second trial can use feedback from the first, including how many questions improved, tied or regressed. The launcher retrieves the result archive before deleting the sandbox. [Optimizer request](auto_analyzer/optimizer.py) · [Trial and selection logic](auto_analyzer/tune.py)
+Each candidate starts from its selected parent's configuration. The second trial can use feedback from the first, including how many questions improved, tied or regressed. The launcher retrieves the result archive before deleting the sandbox. [Optimizer request](auto_analyzer/optimizer.py) · [Trial and selection logic](auto_analyzer/tune.py)
 
 For this POC, use a trusted agentic starter kit with a live Milvus collection, MaaS generation and embedding models, and the Unitxt metric bundle above. The launcher image runs the OpenShell CLI. The sandbox image runs the kit's Python 3.12 dependencies, the bundled Milvus proxy and the optimizer. To prepare the sandbox image, use the winning kit's `make build-openshell` in the target project. Its build prints the resulting image reference. The OpenShell runtime service account needs pull access to that image. Use a runtime built for the supplied kit. Check the kit's dependency lock if its image build reports a stale lock.
 
@@ -105,8 +105,6 @@ OPENSHELL_GATEWAY_SECRET=<project Secret for the gateway client>
 ANALYZER_SANDBOX_IMAGE=<pullable winning starter-kit runtime image>
 ANALYZER_ARTIFACTS=experiments_artifacts/succeed/run4
 ANALYZER_OUTPUT=reports/optimizer
-# Optional independent validation pool
-# ANALYZER_VALIDATION_BENCHMARK=data/rh_summit/benchmark_data_hermetic.json
 ```
 
 From the repository root, with `oc` logged in, build the launcher once per code revision, then submit an experiment. The script uses the specified kubeconfig context for its OpenShift commands.
@@ -116,11 +114,11 @@ uv run --python 3.12 components/optimizer/cluster.py build
 uv run --python 3.12 components/optimizer/cluster.py run
 ```
 
-The submitter selects the winner and stages the scoring artifacts, its starter kit and optional validation file on a temporary project PVC. It submits the pipeline to the project's DSPA and prints the PVC and KFP run IDs. The component uploads the inputs to its sandbox, runs the optimizer there, downloads a results archive to the PVC and deletes the sandbox. The submitter retrieves those results into a new local report directory and removes the PVC after successful collection. A failed KFP run retains the claim for inspection. If the component produced a partial report, retrieve it with `uv run --python 3.12 components/optimizer/cluster.py collect --claim <printed-claim>`. The recovery command leaves the claim available for manual cleanup.
+The submitter selects the winner and stages the scoring artifacts and original starter kit on a temporary project PVC. It submits the pipeline to the project's DSPA and prints the PVC and KFP run IDs. The component uploads the inputs to its sandbox, runs the optimizer there, downloads a results archive to the PVC and deletes the sandbox. The submitter retrieves those results into a new local report directory and removes the PVC after successful collection. A failed KFP run retains the claim for inspection. If the component produced a partial report, retrieve it with `uv run --python 3.12 components/optimizer/cluster.py collect --claim <printed-claim>`. The recovery command leaves the claim available for manual cleanup.
 
 Open **leaderboard.html** to see each exported pattern and each measured challenger on the development questions. The fresh parent score and paired deltas show whether the edit helped under current serving conditions. **report.md** explains the changes and links the returned kit. **leaderboard.json** keeps validation comparisons separate. A challenger can rank first on development and still lose to the original on validation. Model output can vary between calls. A single paired run measures the observed change on those questions.
 
-To inspect the compiled pipeline offline, run `uv run --python 3.12 components/optimizer/cluster.py compile --output /tmp/optimizer.yaml`. Search terms for this part of the POC include `Kubeflow Pipelines container component`, `OpenShell sandbox policy`, `Milvus collection`, and `paired holdout evaluation`.
+To inspect the compiled pipeline offline, run `uv run --python 3.12 components/optimizer/cluster.py compile --output /tmp/optimizer.yaml`. Search terms for this part of the POC include `Kubeflow Pipelines container component`, `OpenShell sandbox policy`, `Milvus collection`, and `paired benchmark evaluation`.
 
 ## Learn the metrics used in run4
 

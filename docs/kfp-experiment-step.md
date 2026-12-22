@@ -21,7 +21,7 @@ The optional **Analyze Experiment** task runs after RAG templates optimization f
    uv run --python 3.12 components/optimizer/cluster.py build
    ```
 
-2. In the experiment's OpenShift project, configure the gateway endpoint and the sandbox runtime image. The runtime is built from a compatible agentic starter kit and contains the AI4RAG evaluators used by the producer. The KFP launcher mounts the project Secret `optimizer-gateway-client` (`ca.crt`, `tls.crt`, `tls.key`) to authenticate to the gateway. It uses the experiment's MaaS and database Secrets for model and Milvus access and the test-data Secret to download an optional holdout. The sandbox service account needs pull access to the kit runtime image in the project that owns it. [OpenShell setup and runtime build](optimize-and-deploy.md#3-run-the-optimizer-on-openshift)
+2. In the experiment's OpenShift project, configure the gateway endpoint and the sandbox runtime image. The runtime is built from a compatible agentic starter kit and contains the AI4RAG evaluators used by the producer. The KFP launcher mounts the project Secret `optimizer-gateway-client` (`ca.crt`, `tls.crt`, `tls.key`) to authenticate to the gateway. It uses the experiment's MaaS and database Secrets for model and Milvus access and receives the sampled benchmark through the upstream artifact. The sandbox service account needs pull access to the kit runtime image in the project that owns it. [OpenShell setup and runtime build](optimize-and-deploy.md#3-run-the-optimizer-on-openshift)
 
    ```bash
    oc create configmap auto-analyzer-config \
@@ -64,8 +64,6 @@ In **autox-ci**, set these entries in `autox_tests/.env.rag` alongside your exis
 RHOAI_USE_MANAGED_PIPELINES=false
 AUTORAG_PIPELINE_PATH=/path/to/autorag-with-analyzer.yaml
 ANALIZE_EXPERIMENT=True
-# Optional object key for a previously unseen benchmark on the same corpus in this experiment's test-data bucket
-# ANALYZER_VALIDATION_KEY=datasets/rag/my-corpus/validation.json
 ```
 
 ```bash
@@ -73,28 +71,34 @@ ANALIZE_EXPERIMENT=True
   -t smoke,answer_correctness "autorag and positive and not indexing"
 ```
 
-Open the run in the UI and select **Analyze Experiment**. For an unsupported model mode, provider or preset, the stage map records `analysis_skipped_reason`. A supported run has three stages.
+With analysis enabled, supported runs show two nodes after **Build leaderboard**. Select a node and choose **View report**. For an unsupported model mode, provider or preset, the stage map records `analysis_skipped_reason`.
 
-| Dashboard stage | What happens |
+| Dashboard node | Work and report |
 | --- | --- |
-| `prepare_analysis` | The KFP launcher packages upstream pattern results, the winning kit, benchmark, extracted documents, source descriptor and search space with the stage map and optional holdout. |
-| `evaluate_patterns` | The launcher creates the sandbox and uploads the worker and inputs. The worker reads the full leaderboard and tests up to five parent-and-tool choices across its rows. It writes `report.md` and `report.json` as it goes. A `Report: /sandbox/…` log line appears when the first report is written. The launcher downloads the results and deletes the sandbox. |
-| `publish_results` | KFP exposes the HTML `leaderboard`, the `analysis_report` ZIP with reports and per-question scores, and the selected `starter_kit` artifact. |
+| **Auto-analysis** (`auto_analysis`) | The launcher packages the full experiment leaderboard and judges one weak saved answer per scorable pattern. The OpenShell agent uses the Ragas findings and leaderboard to choose up to five trials. Open `auto_analysis_html/auto-analysis.html` for the original scores, strengths, weak evidence and proposed experiments. |
+| **Post-analysis report** (`post_analysis_report`) | The launcher publishes the deployable kit and `post_analysis_html/post-analysis.html`. The report charts each measured gain or loss against its actual parent, explains each tool choice, and identifies the kit returned. Expand a comparison to see the question count and individual metrics. |
 
-To see what helped, select the analyzer's **Publish results** step and open **Show details**. Each numbered trial shows which parent the agent selected and what it changed, its reason for trying the change, and the fresh parent and candidate scores on the same questions. Development and validation have separate deltas. Skipped trials include the reported reason. **Decision** identifies the deployable pattern, including runs that kept the original.
+The HTML reports are self-contained. Download either file from the KFP task artifacts to share it. A diagnosis describes selected weak answers. Trial scores cover the experiment benchmark, and finalist confirmation repeats generation on those same questions.
 
 Runs created with an earlier pipeline definition have the trial history in the `analysis_report` ZIP under `tune-*/report.md`.
 
-For deployment, use the **final task's** `starter_kit/starter_kit.zip`. The best eligible development candidate must beat fresh runs of its own parent and the original leaderboard winner on separate validation questions. For source-passage repair, the questions that used a repaired passage must improve on average on each split. If validation is omitted, a development winner is packaged as `provisional-starter_kit.zip` inside `analysis_report`, and the deployable ZIP contains the original. The original also ships if the candidate fails validation or no candidate improves on development. [Build, deploy and check the selected kit](optimize-and-deploy.md#5-build-and-deploy-the-selected-kit-alongside-the-original)
+For the diagnosis used to choose those trials, open `tune-*/diagnosis/ragas-report.md` in
+`analysis_report`. The launcher uses the existing MaaS connection and defaults to the experiment
+winner’s generation model for judging. Its image carries the pinned Ragas dependencies.
+The analyzer pod needs HTTPS access to the MaaS endpoint before it starts the sandbox.
+If the explanation call fails after scoring, the report retains the measurements and the agent uses them.
+If Ragas cannot produce any usable scores, the launcher reports the failure before creating a sandbox.
 
-In the December 14 Summit retry, the sandbox pulled both images, loaded policy version 2 and ran the evaluation. The final task completed `publish_results` and published the original PatternA kit. The source-passage candidate led on development, and `ANALYZER_VALIDATION_KEY` was empty. [PatternA scores and output artifacts](../README.md#summit-kfp-run-with-patterna)
+For deployment, use the **final task's** `starter_kit/starter_kit.zip`. The best eligible development candidate must beat fresh runs of its own parent and the original leaderboard winner in a fresh replay on the same experiment benchmark. Any secondary metric chosen by the agent must hold steady or improve against its parent on both passes. Source repair must also improve the questions that used repaired passages on average. The original kit ships if no challenger qualifies. [Build, deploy and check the selected kit](optimize-and-deploy.md#5-build-and-deploy-the-selected-kit-alongside-the-original)
 
-### Post-analysis leaderboard
+In the December 14 Summit retry, the sandbox pulled both images, loaded policy version 2 and ran the evaluation. The final task completed `publish_results` and published the original PatternA kit. The source-passage candidate led on development, and that version required a separate holdout for promotion. [PatternA scores and output artifacts](../README.md#summit-kfp-run-with-patterna)
+
+### Upgraded patterns in Results
 
 When the analyzer promotes a challenger, the main **Results** leaderboard adds a row named after its parent, such as `PatternA (upgraded)`. The original rows use their saved experiment scores. The upgrade uses its measured development score for the same objective. Its rank can be below the original winner when the fresh baseline differs from the saved score.
 
-Open the completed run's **Post-analysis leaderboard** step or scroll below the main leaderboard for the paired comparison. It shows how the upgrade and a fresh run of its parent scored on the same development and validation questions, with the number of questions in each split.
+For paired development and validation scores, open **Post-analysis report → View report** or the trial report in the `analysis_report` artifact.
 
 Select **Try this pattern** on the upgraded row to open the usual AutoRAG playground with the evaluated change. Prompt and retrieval-depth trials use the settings saved in the promoted kit. Source-passage repair also uses the kit's document and passage lookup, published as `component_status/source_passages.json`. **Download starter kit** retrieves the analyzer's deployable ZIP. Earlier runs and runs with a provisional or rejected challenger keep their experiment leaderboard.
 
-Register the recompiled pipeline and roll out the matching `odh-dashboard/packages/autorag` frontend and BFF before testing a new run. The existing analyzer launcher and sandbox images support this publication flow. Use a held-out benchmark in `analyzer_validation_key` to test promotion.
+Register the recompiled pipeline and roll out the matching `odh-dashboard/packages/autorag` frontend and BFF before testing a new run. Build the launcher with the updated optimizer, set its image reference in `utils/consts.py` in pipelines-components, then compile the YAML for registration. The existing compatible starter-kit sandbox runtime supplies the evaluator.

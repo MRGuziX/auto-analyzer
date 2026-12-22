@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import source_retriever
+from . import section_headers, source_retriever
 from .artifacts import ArtifactError, Bundle
 from .passage_boundaries import _next_block, _node
 
@@ -74,6 +74,48 @@ def make_index(bundle):
             continuations = _continuations(document)
             if continuations:
                 index[key] = continuations
+    return index
+
+
+def make_header_index(bundle):
+    index = {}
+    for key, path in extraction_files(bundle):
+        try:
+            document, _ = Bundle(bundle.root).read(path)
+        except ArtifactError:
+            continue
+        if not isinstance(document, dict) or document.get("schema_name") != "DoclingDocument":
+            continue
+        nodes = []
+        pending = list(reversed(document.get("body", {}).get("children", [])))
+        visited = set()
+        while pending:
+            child = pending.pop()
+            ref = child.get("$ref") if isinstance(child, dict) else None
+            if not isinstance(ref, str) or ref in visited:
+                continue
+            visited.add(ref)
+            node = _node(document, ref)
+            if isinstance(node, dict):
+                if isinstance(node.get("text"), str):
+                    nodes.append(node)
+                pending.extend(reversed(node.get("children", [])))
+        levels = [n.get("level", 1) for n in nodes if n.get("label") == "section_header"]
+        levels = [level for level in levels if type(level) is int]
+        if not levels:
+            continue
+        top = min(levels)
+        sections = []
+        heading, blocks = "", []
+        for node in nodes:
+            if node.get("label") == "section_header" and node.get("level", 1) == top:
+                sections.append((heading, " ".join(blocks)))
+                heading, blocks = node["text"].strip(), []
+            blocks.append(node["text"])
+        sections.append((heading, " ".join(blocks)))
+        entry = section_headers.build_index(sections)
+        if entry["anchors"]:
+            index[key] = entry
     return index
 
 

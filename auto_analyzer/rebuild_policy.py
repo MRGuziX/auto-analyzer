@@ -49,7 +49,9 @@ def rebuild_evidence(bundle, plan, baseline, candidate, size):
     for layout in plan["milvus_layouts"].values():
         chunks = layout["chunking"]
         other_size = chunks["chunk_size"]
-        if other_size in sizes and chunks == dict(plan["parent_chunking"], chunk_size=other_size):
+        expected = dict(plan["parent_chunking"], chunk_size=other_size,
+                        chunk_overlap=agent_trials.rebuild_overlap(plan["parent_chunking"], other_size))
+        if other_size in sizes and chunks == expected:
             siblings[layout["pattern"]] = other_size
     archived = {}
     for pattern in bundle.candidates:

@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 import json
-from pathlib import Path
 import re
 from zipfile import ZipFile
 
@@ -102,12 +101,8 @@ def _weak_cases(winner, traces):
 
 
 def make_plan(bundle, facts, winner, config, trial=None):
-    parent = Path(bundle.artifacts[winner.pattern_ref.artifact_id].path).parent
-    trace_file = bundle.root / parent / "conversations.json"
-    traces = {}
-    if trace_file.is_file():
-        trace_data, _ = bundle.read(trace_file)
-        traces = {(t.get("conversation_id"), t.get("question")): t for t in trace_data if isinstance(t, dict)}
+    from .evidence import trace_rows
+    traces = trace_rows(bundle, winner)
     cases = _weak_cases(winner, traces)
     depth = config["retrieval"]["number_of_chunks"]
     larger = [n for n in facts.allowed_parameters.get("number_of_chunks", []) if n > depth]
@@ -160,9 +155,14 @@ def comparison(original, candidate, objective):
     for a, b in zip(original["cases"], candidate["cases"], strict=True):
         if any(a[k] != b[k] for k in ("question_id", "question", "ground_truths", "ground_truths_context_ids")):
             raise ValueError("Trial did not return the same benchmark questions and references")
-        cases.append({"question": a["question"], "delta": round(b["scores"][objective] - a["scores"][objective], 4)})
+        cases.append({"question_id": a["question_id"], "question": a["question"],
+                      "metric_deltas": {k: round(b["scores"][k] - v, 4) for k, v in a["scores"].items()}, "delta": round(b["scores"][objective] - a["scores"][objective], 4)})
     before, after = original["means"], candidate["means"]
     return {"baseline": before, "candidate": after, "delta": {k: round(after[k] - v, 4) for k, v in before.items()},
+            "generation_usage": {"baseline": original.get("generation_usage"), "candidate": candidate.get("generation_usage")},
+            "baseline_compressions": sum(r["retrieval_trace"]["compression_used"] is True for r in original["cases"]
+                                         if "retrieval_trace" in r),
+            "evaluation_seeds": {"baseline": original.get("evaluation_seed"), "candidate": candidate.get("evaluation_seed")},
             "passage_tool_usage": candidate.get("passage_tool_usage", {}),
             "generation_seconds": {"baseline": original.get("generation_seconds"), "candidate": candidate.get("generation_seconds")},
             "wins": sum(c["delta"] > 0 for c in cases), "ties": sum(c["delta"] == 0 for c in cases),
@@ -175,7 +175,12 @@ def markdown(report):
     lines = ["# AutoRAG pattern trials", "",
              f"**{_text(p['pattern'])}** scored **{p['exported_score']:.4f}** on the exported "
              f"{_text(p['objective'])} objective ({p['development_questions']} questions).", "",
-             report["status"]]
+             report["status"], "",
+             "Trials and finalist validation use the same experiment questions and references. "
+             "Validation repeats answer generation and scoring to check whether the gain repeats on this benchmark."]
+    if report.get("ragas_report"):
+        lines += ["", "The optimizer received the [Ragas diagnosis](diagnosis/ragas-report.md) "
+                   "with the original leaderboard before choosing its trials."]
     if len(report.get("leaderboard", [])) > 1:
         lines += ["", "## Leaderboard available to the optimizer", "",
                   "| Pattern | Exported objective | Trial eligibility |", "| --- | ---: | --- |"]
@@ -187,7 +192,7 @@ def markdown(report):
         lines += ["", f"Original deployable winner: **{_text(report['experiment_winner'])}**."]
         if gate := report.get("validation_vs_experiment_winner"):
             objective = p["objective"]
-            lines.append(f"Holdout against the original winner: {gate['baseline'][objective]:.4f} → "
+            lines.append(f"Benchmark replay against the original winner: {gate['baseline'][objective]:.4f} → "
                          f"{gate['candidate'][objective]:.4f}.")
     lines += ["", f"## Planned changes for {_text(p['pattern'])}", ""]
     for name, change in p["changes"].items():
@@ -237,6 +242,8 @@ def markdown(report):
         for k, delta in result["delta"].items():
             lines.append(f"| {k} | {result['baseline'][k]:.4f} | {result['candidate'][k]:.4f} | {delta:+.4f} |")
         lines += ["", f"{result['wins']} improved, {result['ties']} tied, {result['losses']} regressed.", ""]
+        if reason := result.get("rejection_reason"):
+            lines.append(_text(reason))
         if "delta_vs_experiment_winner" in result:
             lines.append(f"Parent **{_text(result['parent'])}**. Change against fresh "
                          f"**{_text(report['experiment_winner'])}**: {result['delta_vs_experiment_winner']:+.4f}.")
@@ -273,6 +280,8 @@ def markdown(report):
                 lines[-1] += f" [Configuration](patterns/{trial['name']}/agent_config.json)"
             if trial.get("skipped"):
                 lines.append(f"  Skipped · {_text(trial['skipped'])}")
+            if metric := change.get("preserve_metric"):
+                lines.append(f"  Required on both passes: {_text(metric)} must match or exceed the fresh parent.")
     if report.get("stop_reason"):
         lines += ["", f"Optimizer stopped. {_text(report['stop_reason'])}"]
     lines += ["", "[Combined leaderboard](leaderboard.html)"]

@@ -40,6 +40,7 @@ def test_passages_to_reader(mode, raw, width, expected):
 
 @pytest.mark.parametrize(("action", "gain"), [(EVIDENCE, True), (RERANK, True), (agent_trials.REBUILD, True),
                                             (agent_trials.REBUILD, False)])
+@pytest.mark.usefixtures("offline_ragas")
 def test_tool_to_kit(tmp_path, action, gain):
     root = tmp_path / "run"
     paths, archive, _ = layout_run(root)
@@ -52,6 +53,7 @@ def test_tool_to_kit(tmp_path, action, gain):
                      "retriever=initialize_retriever(client=client, config=config))\n")
     saved = json.loads((paths / "Winner/evaluation_results.json").read_text())
     operations = []
+    calls = []
     def factory(kit, temp, values):
         def run(rows, path, *, index_job=None):
             if index_job:
@@ -62,7 +64,8 @@ def test_tool_to_kit(tmp_path, action, gain):
                         "cases": [dict(r, scores={m["name"]: m["score"] for m in s["metrics"]})
                                   for r, s in zip(rows, saved, strict=True)]}
             changed = path.stem != "original"
-            validation = rows[0]["question"] == "Validation question?"
+            validation = path.stem in calls
+            calls.append(path.stem)
             score = .6 if changed and (gain or not validation) else .5
             return {"means": {"overall_score": score}, "cases": [dict(r, scores={"overall_score": score}) for r in rows],
                     "passage_tool_usage": {"changed_retrievals": 1, "model_calls": 1} if changed and action != agent_trials.REBUILD else {}}
@@ -73,8 +76,7 @@ def test_tool_to_kit(tmp_path, action, gain):
         tools = plan["agent_tools"]
         return validate_action({"action": action, "value": tools[action][0], "reason": "Test the tool"},
                                config, depths, history, agent_tools=tools)
-    report = tune(root, tmp_path / "out", {"MILVUS_URI": "local", "MAAS_BASE_URL": "local",
-                  "ANALYZER_VALIDATION_BENCHMARK": str(tmp_path / "pool.json")}, runner_factory=factory, decide=decide)
+    report = tune(root, tmp_path / "out", {"MILVUS_URI": "local", "MAAS_BASE_URL": "https://example.test"}, runner_factory=factory, decide=decide)
     returned = next((tmp_path / "out").rglob(report["kit"]))
     if action == agent_trials.REBUILD:
         collection = report["trials"][0]["change"]["new"]["collection_name"]

@@ -49,7 +49,6 @@ def example_run(root):
     put(root / "documents-discovery/id/discovered_documents/documents_descriptor.json",
         dict(documents=[{"key": "doc"}, {"key": "other"}]))
     put(root / "search-space-preparation/id/search_space_report", dict(number_of_chunks=[2, 4]))
-    put(root.parent / "pool.json", [*bench, dict(bench[1], question="Validation question?")])
     kit = task / "starter_kit/starter_kit.zip"
     kit.parent.mkdir()
     with ZipFile(kit, "w") as z:
@@ -139,12 +138,11 @@ def test_offline_docling_passage_boundary(tmp_path, scenario):
         assert boundaries["unavailable_documents"] == ["other"]
 
 
-@pytest.mark.parametrize(("holdout_delta", "selection", "filename", "trial"), [
+@pytest.mark.parametrize(("replay_delta", "selection", "filename", "trial"), [
     (1, "retrieval", "starter_kit.zip", None), (0, "original", "starter_kit.zip", None),
-    (None, "retrieval", "provisional-starter_kit.zip", None),
     (1, "answer-completeness", "starter_kit.zip", "answer-completeness"),
 ])
-def test_selection_and_delivered_kit(tmp_path, holdout_delta, selection, filename, trial):
+def test_selection_and_delivered_kit(tmp_path, replay_delta, selection, filename, trial):
     root = tmp_path / "run"
     archive, config = example_run(root)
     calls = []
@@ -157,22 +155,23 @@ def test_selection_and_delivered_kit(tmp_path, holdout_delta, selection, filenam
                         "cases": [dict(row, scores={m["name"]: m["score"] for m in r["metrics"]})
                                   for r, row in zip(raw, rows)]}
             name = config_file.stem
-            fresh = rows[0]["question"] == "Validation question?"
+            benchmark = json.loads(next(root.rglob("test_data")).read_text())
+            assert [(r["question"], r["ground_truths"], r["ground_truths_context_ids"]) for r in rows] == [
+                (r["question"], r["correct_answers"], r["correct_answer_document_keys"]) for r in benchmark]
+            fresh = (name, False) in calls
             calls.append((name, fresh))
             score = 0.5 if name == "original" else (
-                0.5 + 0.1 * holdout_delta if fresh else {"prompt": 0.6, "retrieval": 0.8, "answer-completeness": 0.7}[name])
+                0.5 + 0.1 * replay_delta if fresh else {"prompt": 0.6, "retrieval": 0.8, "answer-completeness": 0.7}[name])
             return {"means": {"overall_score": score},
                     "cases": [dict(row, scores={"overall_score": score}) for row in rows]}
         return run
 
     values = dict(MILVUS_URI="test", MAAS_BASE_URL="test")
-    if holdout_delta is not None:
-        values["ANALYZER_VALIDATION_BENCHMARK"] = str(tmp_path / "pool.json")
     report = tune(root, tmp_path / "reports", values, runner_factory=runner, trial=trial)
     assert (report["selected"], report["kit"]) == (selection, filename)
     wanted = ["original", trial] if trial else ["original", "retrieval", "prompt"]
-    assert calls == [(name, False) for name in wanted] + (
-        [("original", True), (trial or "retrieval", True)] if holdout_delta is not None else [])
+    assert calls == [(name, False) for name in wanted] + [("original", True), (trial or "retrieval", True)]
+    assert report["validation_source"] == "experiment_test_data"
     output = next((tmp_path / "reports").rglob(filename))
     if selection == "original":
         assert output.read_bytes() == archive.read_bytes()
@@ -202,7 +201,8 @@ def test_archive_paths_and_failed_run_do_not_publish_kit(tmp_path):
 
 
 @pytest.mark.parametrize("stop_first", [False, True])
-def test_optimizer_uses_development_feedback_and_keeps_validation_separate(tmp_path, stop_first):
+@pytest.mark.usefixtures("offline_ragas")
+def test_optimizer_uses_development_feedback_and_confirms_the_finalist_on_replay(tmp_path, stop_first):
     from auto_analyzer.optimizer import validate_action
 
     root = tmp_path / "run"
@@ -217,7 +217,7 @@ def test_optimizer_uses_development_feedback_and_keeps_validation_separate(tmp_p
                          for row, saved in zip(rows, original_rows, strict=True)]
                 return {"means": dict(overall_score=.5, answer_correctness=0, faithfulness=1, context_correctness=.5),
                         "cases": cases}
-            validation = rows[0]["question"] == "Validation question?"
+            validation = len(decisions) == 3
             scores = {"original": .5, "trial-1": .4, "trial-2": .45 if validation else .7}
             score = scores[path.stem]
             return {"means": {"overall_score": score},
@@ -240,8 +240,7 @@ def test_optimizer_uses_development_feedback_and_keeps_validation_separate(tmp_p
             action = dict(action="stop", value=None, reason="Advance the development winner to validation")
         return validate_action(action, config, depths, history)
 
-    report = tune(root, tmp_path / "out", {"MILVUS_URI": "local", "MAAS_BASE_URL": "local",
-                  "ANALYZER_VALIDATION_BENCHMARK": str(tmp_path / "pool.json")}, runner_factory=runner, decide=decide)
+    report = tune(root, tmp_path / "out", {"MILVUS_URI": "local", "MAAS_BASE_URL": "https://example.test"}, runner_factory=runner, decide=decide)
     out = next((tmp_path / "out").iterdir())
     board = json.loads((out / "leaderboard.json").read_text())
     assert report["selected"] == "original" and board["selected"] == "Winner"

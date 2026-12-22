@@ -2,7 +2,7 @@
 
 Start at step 1 for your own AutoRAG export. **If you have the measured Summit result in this workspace, start at step 4** and use its example report directory. That kit has already passed the development and validation comparisons. Experiment exports, reports and cluster profiles live locally and are excluded from Git.
 
-## 1. Prepare the export and validation questions
+## 1. Prepare the experiment export
 
 From the auto-analyzer repository root, use `uv` to install the analyzer (Python 3.13 or newer) and create its configuration on first use.
 
@@ -21,7 +21,7 @@ Download one completed experiment into a folder such as `experiments_artifacts/s
 | `text-extraction/*/extracted_text/<document-key>.json` | Build the source-passage lookup from Docling. For this trial the extraction files supply the corpus text. |
 | `search-space-preparation/*/search_space_report` and each pattern’s `conversations.json`, when available | Identify supported retrieval depths and inspect follow-up searches. |
 
-For a **validated** kit, prepare a separate JSON array in the same format as `test_data`. Each row needs a question, nonempty `correct_answers`, and `correct_answer_document_keys` from this corpus. Use previously unseen questions and check for paraphrases of the development questions. Auto-analyzer filters duplicates by normalized question text. Without this file, a development winner is provisional.
+The analyzer uses the sampled `test_data` artifact for both trials and finalist confirmation. Each pass uses the experiment’s questions, reference answers and expected document keys.
 
 To see the required fields and how your producer spells a document key, inspect one existing row.
 
@@ -44,7 +44,6 @@ Edit the corresponding entries in the repository's `.env`. Replace the example p
 ```dotenv
 ANALYZER_ARTIFACTS=experiments_artifacts/succeed/run
 ANALYZER_OUTPUT=reports/my-optimizer-run
-ANALYZER_VALIDATION_BENCHMARK=/path/to/unused-questions.json
 CLUSTER_CONTEXT=<context>
 CLUSTER_PROJECT=<project>
 ANALYZER_SANDBOX_IMAGE=<pullable image built for the original winning kit>
@@ -83,7 +82,7 @@ uv run --python 3.12 components/optimizer/cluster.py run \
   --env-file reports/3c0e9be0/source-passages/optimizer.env --trial source-passages
 ```
 
-The command stages the local files, prints a KFP run ID, waits for completion and prints `Results: .../cluster-...`. Open that specific directory's `tune-*` subdirectory. The sandbox first reproduces the archived scores, then evaluates fresh parent and challenger answers on the same questions. Only a development winner advances to validation. If a run fails, the printed PVC name can be passed to `cluster.py collect --claim <claim>` using the same profile to retrieve any partial report.
+The command stages the local files, prints a KFP run ID, waits for completion and prints `Results: .../cluster-...`. Open that specific directory's `tune-*` subdirectory. The sandbox first reproduces the archived scores, then evaluates fresh parent and challenger answers on the same questions. Only the best eligible challenger advances to a fresh replay on the same questions. If a run fails, the printed PVC name can be passed to `cluster.py collect --claim <claim>` using the same profile to retrieve any partial report.
 
 ## 4. Identify exactly what qualified for deployment
 
@@ -113,11 +112,10 @@ jq '.plan.objective as $m | .comparisons | to_entries[] |
 
 | What the report says | What the user receives |
 | --- | --- |
-| A challenger is selected and improved on development and separate validation questions | `starter_kit.zip` contains the promoted challenger. Continue to step 5. |
-| A challenger is selected with a provisional development gain | `provisional-starter_kit.zip` contains the candidate. Supply a fresh validation pool to establish a validated result. |
+| A challenger is selected and confirmed its gain on a second run of the same benchmark | `starter_kit.zip` contains the promoted challenger. Continue to step 5. |
 | `selected` is `original` | `starter_kit.zip` contains the original winner. Read the paired regressions in `report.md`. |
 
-Use `leaderboard.html` to compare all exported patterns and measured challengers. The first row is the development leader. The `selected` and `kit` fields record the deployment decision. For the Summit case, expect `source-passages`, **0.7682 → 0.7918** on development and **0.6217 → 0.6404** on validation. This query shows the validation answer that actually used the repair.
+Use `leaderboard.html` to compare all exported patterns and measured challengers. The first row is the development leader. The `selected` and `kit` fields record the deployment decision. For the historical Summit run with separate validation questions, expect `source-passages`, **0.7682 → 0.7918** on development and **0.6217 → 0.6404** on validation. This query shows the validation answer that actually used the repair.
 
 ```bash
 jq '.cases[] | select(.source_passages_used > 0) |

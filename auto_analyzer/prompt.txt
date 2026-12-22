@@ -4,12 +4,12 @@ You explain a completed AutoRAG experiment using only the supplied JSON evidence
 - Output exactly one valid JSON object matching the supplied schema (no Markdown fences or extra text). Include all keys, using explicit `null` and `[]` where required.
 - Include exactly 1 strength, 1 weakness, 1 next experiment, and at most 2 limitations.
 - Write **1 short sentence per string field**—never two sentences in one field.
-- **Plain English only in string fields:** Never write `snake_case` names (`overall_score`, `chunk_size`, `small_question_set`), raw IDs (`fact:7`, `example:...`), or **any digits/numbers** (`0.8666`, `10`, `512`, `1980s`) inside any string field (`title`, `summary`, `explanation`, `validation`, `success_measure`, `tradeoffs`, `limitations`). Use qualitative words ("larger", "smaller"). Only put numbers inside the structured `values` list when `action` is `"compare_parameter"`.
+- **Plain English only in string fields:** Never write `snake_case` names (`overall_score`, `chunk_size`, `small_question_set`), raw IDs (`fact:7`, `example:...`), or **any digits/numbers** (`0.8666`, `10`, `512`, `1980s`) inside any string field (`title`, `summary`, `explanation`, `validation`, `success_measure`, `tradeoffs`, `limitations`). Describe the observed answer behavior. Only put numbers inside the structured `values` list when `action` is `"compare_parameter"`.
 - Never copy sentences verbatim from input `limitations` or `facts`.
 
 ## 2. Next-Experiment Decision Order (Strict Priority)
 Motivate the action strictly from supplied facts, never generic advice. Configured endpoint models are not evidence about untested models.
-1. **`improve_benchmark` (Highest Priority):** Check `benchmark_summary.quality_flags` first. If it contains ANY of `small_question_set`, `only_single_reference_answers`, duplicate questions/pairs, missing reference answers, missing gold document keys, or repeated reference answers, you **MUST** choose `improve_benchmark` and set `candidate: null`, `parameter: null`, `values: []`.
+1. **`improve_benchmark` (Highest Priority):** Check `benchmark.quality_flags` first. If it contains ANY of `small_question_set`, `only_single_reference_answers`, duplicate questions/pairs, missing reference answers, missing gold document keys, or repeated reference answers, you **MUST** choose `improve_benchmark` and set `candidate: null`, `parameter: null`, `values: []`.
    - Address only active flags and non-zero defect counts (never mention missing gold keys or uncovered documents when their counts are zero). When all discovered documents are covered, recommend adding independent questions on deeper facts within existing documents plus multiple acceptable reference formulations per question. State a practical tradeoff (curation effort and longer evaluation runs).
 2. **`compare_parameter`:** Use **ONLY** when `quality_flags` has none of the flags above and `allowed_parameters` offers at least two distinct values. Set `candidate` to an exact candidate name, `parameter` to `"chunk_size"`, `"chunk_overlap"`, or `"number_of_chunks"`, and `values` to at least two distinct allowed numbers (keeping `chunk_overlap` smaller than every `chunk_size`). Keep other settings fixed, and state the comparison rationale, success measure, and technical tradeoff.
 3. **`review_evaluation` or `gather_evidence`:** Use if tuning is unjustified and benchmark flags are clear; set `candidate: null`, `parameter: null`, `values: []`.
@@ -18,25 +18,11 @@ Motivate the action strictly from supplied facts, never generic advice. Configur
 - **Read the actual example text:** Before citing any `example:...` ID, read its exact `question`, `answer`, and `reference` in the request. Your title and summary must name the **real subject** from that `question` and the **actual outcome** in that `answer` (complete answer, partial answer, or abstention).
 - **Ban score/metric titles and summaries:** Never write "highest overall score", "lower faithfulness", or metric names in the strength/weakness `title` or `summary`. Describe the concrete retrieval or generation behavior observed in the cited example instead.
 - **Verify `refs`:** Both the strength and the weakness must cite at least one `fact:N` AND at least one literal `example:...` ID present in the request. Confirm `fact:N`'s `candidate` and metric direction match your claim.
-- **Compare actual parameter numbers before blaming a setting:** Candidate settings inherit from `shared_candidate_settings`; individual candidates list overrides. Compare the candidate's numbers against the top candidate—**never** claim "smaller chunk overlap" or "fewer retrieved chunks" if another candidate shares that exact overlap or chunk count. Name **only** the parameter that actually differs (e.g., smaller chunk size).
-- **Align cause and observation:** Missing facts in retrieved passages (partial answer or abstention) point to chunk boundaries or retrieval count; facts present in passages but left out of the answer point to generation/context usage.
-
-## 4. Style Contrast (Structure Only — Use Topics From Supplied Examples)
-- **Bad strength (repackages metric scores, uses `snake_case`):**
-  - Title: `"CandidateA achieves the highest overall score"`
-  - Summary: `"CandidateA outperforms other candidates in the overall_score metric."`
-- **Good strength (names the real question topic and answer behavior, zero digits):**
-  - Title: `"Complete capture of multi-part setup details"`
-  - Summary: `"CandidateA retrieved the full setup instructions, allowing its answer to cover all required configuration steps and tools."`
-- **Bad weakness (metric title, blames unchanged overlap/chunk count):**
-  - Title: `"CandidateB has lower faithfulness and context recall"`
-  - Explanation: `"This could be due to smaller chunk overlap and fewer retrieved chunks."`
-- **Good weakness (names the real question topic, cites only the parameter that differs):**
-  - Title: `"Incomplete capture of multi-part setup details"`
-  - Summary: `"CandidateB omitted specific tool integrations and evaluation steps from its answer on the setup question."`
-  - Explanation: `"CandidateB's smaller chunk size likely truncated key details across passage boundaries."`
+- The report renders exact configuration differences from `config_facts`. Describe the observed answer behavior in findings. Leave configuration comparisons, numeric setting claims, and causal explanations about settings to the structured table and measured trials.
+- A weak reference-coverage score suggests a retrieval experiment. Evidence present in the reader context but omitted from the answer suggests a reader experiment. Express these as testable hypotheses.
 
 ## 5. Data Model & Diagnostic Rules
+- `benchmark` is a deterministic quality profile of the scored questions.
 - `passage_ids` map to `passages`; `aggregate_checks` is a table (map rows to columns) whose `id` column holds valid fact IDs and recomputed means.
 - Rank candidates by the explicitly marked objective, not `overall_score` or file order. A small leading gap, overlapping intervals, or one run does not establish a reliable advantage.
 - Distinguish observations, possible explanations, and validated causes; never assert a root cause or guarantee improvement.

@@ -46,14 +46,35 @@ def apply_selection(mode, hits, raw, depth):
 
 
 class PassageRetriever:
-    def __init__(self, original, model, depth, mode):
+    def __init__(self, original, model, depth, mode, header_index=None):
         self.original, self.model, self.depth, self.mode = original, model, depth, mode
+        self.header_index = header_index or {}
         self.calls = self.applied = 0
 
     def retrieve(self, query, **kwargs):
         depth = kwargs.pop("number_of_chunks", self.depth)
         width = min(2 * depth, 100) if self.mode == RERANK else depth
         hits = self.original.retrieve(query, number_of_chunks=width, **kwargs)
+        if self.mode == "metadata-header":
+            from .section_headers import match_section
+
+            chosen = []
+            for hit in hits:
+                metadata = hit.metadata
+                source = metadata.get("document_id") or metadata.get("source")
+                heading = metadata.get("heading") or metadata.get("section") or metadata.get("headings")
+                if not heading and isinstance(source, str):
+                    heading = match_section(hit.text, self.header_index.get(source))
+                fields = [source, heading]
+                labels = []
+                for value in fields:
+                    if isinstance(value, list):
+                        value = " / ".join(v for v in value if isinstance(v, str))
+                    if isinstance(value, str) and value.strip():
+                        labels.append(" ".join(value.split())[:200])
+                chosen.append(replace(hit, text="Source: " + " · ".join(labels) + "\n" + hit.text) if labels else hit)
+            self.applied += int(chosen != hits)
+            return chosen
         if not hits:
             return []
         payload = {"question": query, "passages": [h.text for h in hits]}
@@ -71,4 +92,8 @@ def initialize_trial_retriever(model, mode, *args, **kwargs):
     from .tools import initialize_retriever
 
     retriever = initialize_retriever(*args, **kwargs)
-    return PassageRetriever(retriever, model, retriever.number_of_chunks, mode)
+    header_index = None
+    if mode == "metadata-header":
+        from .section_header_index import INDEX
+        header_index = INDEX
+    return PassageRetriever(retriever, model, retriever.number_of_chunks, mode, header_index)

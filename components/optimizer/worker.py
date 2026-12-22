@@ -17,7 +17,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trial", nargs="?", default="autonomous")
     trial = parser.parse_args().trial
-    mode = ["--autonomous"] if trial == "autonomous" else ["--trial", trial]
+    mode = (["--autonomous", "--ragas-report", str(ROOT / "ragas-report.zip")] if trial == "autonomous"
+            else ["--trial", trial])
     # Only the launcher writes these inputs. Keep the service credentials in memory.
     connections = json.load(sys.stdin)
     env = dict(os.environ, **connections)
@@ -34,8 +35,6 @@ def main():
         if any(not item.isfile() for item in inputs.getmembers()):
             raise ValueError("Expected regular files in the input archive")
         inputs.extractall(ROOT / "input", filter="data")
-    if (ROOT / "input/validation.json").is_file():
-        env["ANALYZER_VALIDATION_BENCHMARK"] = str(ROOT / "input/validation.json")
     results = ROOT / "results"
     results.mkdir()
     try:

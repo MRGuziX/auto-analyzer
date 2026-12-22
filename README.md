@@ -1,37 +1,55 @@
 # Auto-analyzer POC
 
 After AutoRAG ranks its patterns, the optional **Analyze Experiment** task takes the
-full leaderboard and asks the MaaS optimizer to choose **a parent pattern and a change**
+full leaderboard, diagnoses its saved answers with Ragas, and asks the MaaS optimizer to choose **a parent pattern and a change**
 for each trial. A lower-ranked pattern can earn the deployable kit. The final task publishes a deployable kit and the evidence for
 choosing it. A validated upgrade also appears in AutoRAG **Results**, where users can
 select **Try this pattern**.
 
 ## How the final pipeline task works
 
-![Data flow from all leaderboard patterns through per-pattern tool selection, trial feedback, held-out validation and publication. The Summit example compares five measured trials.](docs/autorag-analyzer-flow.png)
+```mermaid
+flowchart TD
+    A["Experiment leaderboard and saved answers, passages and references"] --> R["Ragas checks faithfulness and context recall per pattern"]
+    A --> B["OpenShell agent selects a parent, tool and optional metric to preserve"]
+    R -->|Diagnostic report| B
+    B --> C["Score changed pattern and fresh parent on experiment questions"]
+    C -->|More trials, up to five total| B
+    C -->|Best eligible gain| D["Replay up to two finalists, their parents and the original winner on the same questions"]
+    D -->|Gain confirmed| E["Return upgraded kit and paired scores"]
+    D -->|Gain fails to repeat| F["Return original winner and trial report"]
+    C -->|No eligible gain| F
+```
 
-[Download the optimizer decision diagram (PDF)](docs/autorag-analyzer-flow.pdf)
-
-1. **Prepare analysis.** KFP stages the original winner's kit, the patterns and their
+1. **Stage the experiment.** KFP stages the original winner's kit, the patterns and their
    saved scores and answers, the benchmark, the search space and the extracted documents.
-   The launcher uploads them to a fresh OpenShell sandbox. To supply a holdout, set
-   `analyzer_validation_key` to the object key of a benchmark with new questions about
-   the same corpus in the test-data bucket. Leave it blank to run development trials only.
-2. **Read the leaderboard.** The optimizer receives every exported row with its rank, objective
+   The `test_data` artifact contains
+   the exact questions, reference answers and document keys scored by this experiment. If the
+   experiment sampled 25 of 30 uploaded questions, the analyzer evaluates those same 25.
+2. **Diagnose the saved answers.** Before creating the sandbox, the launcher picks each pattern’s
+   lowest-scoring benchmark answer with usable references and passages. Ragas checks how well
+   those passages support the answer (faithfulness) and cover the reference (context recall).
+   The existing report prompt uses these measurements and the experiment facts to explain the findings.
+   Patterns without a usable sample are listed in the report. This sample helps choose a trial.
+3. **Read the leaderboard and report.** The optimizer receives every exported row with its rank, objective
    and metric scores. For each eligible row it also sees the model and retrieval settings,
    weak-answer counts and available tools. The worker uses the rank-one starter kit as
    the shared runtime and reconstructs each compatible parent from its exported settings.
    Rows with incompatible runtimes, connections or benchmark records remain visible with a reason.
-3. **Choose a pattern and an action.** For example, a lower-ranked pattern with good retrieved
+4. **Choose a pattern and an action.** Every proposal receives the Ragas checks, findings, available
+   tools and previous trial scores. Low context recall can justify testing retrieval depth or chunks.
+   For example, a lower-ranked pattern with good retrieved
    evidence and incomplete answers might benefit from a reader change. The optimizer returns
-   the parent name, tool, value and reason. Each trial starts from that parent's original
-   configuration. The worker checks evaluator replay, measures the original winner and measures
-   each additional parent only when selected. All development trials use the same questions.
+   the parent name, tool, value and reason. It may also name a secondary metric to preserve. Single changes start from that parent’s original configuration. In slots four and five the agent may
+   combine two compatible gains from the same parent when each improved questions the other missed. The worker checks evaluator replay, measures the original winner and measures
+   each additional parent only when selected. Development and confirmation use temperature zero and request a fixed
+   seed (default 42). An explicit unsupported-seed response falls back to temperature zero and is recorded in the
+   evaluation files. The post-analysis report shows the returned kit’s serving temperature alongside the evaluation temperature. Each measured pass logs whether the endpoint accepted seeded calls, rejected the seed, or supplied insufficient telemetry. Each comparison records per-question metric deltas.
    The optimizer can switch parents after seeing the results or stop early.
-4. **Select one deployable kit.** The highest-scoring eligible trial must beat both its own fresh
-   parent and the original leaderboard winner on development. With a holdout, only that finalist
-   advances and must beat both on the unseen questions. A failed comparison keeps the original
-   winner deployable. Each trial's report and leaderboard row identify its actual parent.
+5. **Select one deployable kit.** The highest-scoring eligible trial must beat both its own fresh
+   parent and the original leaderboard winner on development. The sandbox confirms up to two eligible finalists if the top two are within 0.02 on the objective or the runner-up leads on overall score or faithfulness. It reruns the finalists and their baselines
+   on those same questions, generating fresh answers. The gain must repeat and the chosen
+   secondary metric must hold steady or improve against its parent on both passes. Each trial's report and leaderboard row identify its actual parent.
 
 The pipeline supports the `speed` preset with MaaS and Milvus. Select a pipeline version
 containing the task and set `analyze_experiment=true` (or `ANALIZE_EXPERIMENT=True` in
@@ -45,9 +63,8 @@ service-account pull-secret links.
 
 The worker filters tools for each parent using its exported configuration, search space and
 corpus. A matched Docling continuation makes `source-passages` available on that parent.
-For an export containing just one pattern, an applicable source repair still gets the
-first slot. The proposer receives counts of missing terms inside and outside retrieved
-passages and the prior trial scores. Reference answers and validation questions stay with
+The proposer receives counts of missing terms inside and outside retrieved
+passages and the prior trial scores. Reference answers and benchmark questions stay with
 the evaluator. The worker checks the choice against that parent's menu and rejects repeated
 edits to the same parent.
 
@@ -62,8 +79,18 @@ edits to the same parent.
 | `hybrid-weight` | Changes the balance of dense similarity and keyword matching in weighted Milvus search. | The parent uses weighted hybrid search and the balance may be burying useful passages. |
 | `rrf-k` | Adjusts how much reciprocal-rank fusion favors hits near the top of each ranking. | The parent uses hybrid Milvus search with RRF and relevant hits rank too low. |
 | `reuse-chunk-layout` | Uses another compatible Milvus collection from the experiment with the original reader. | A sibling pattern indexed the same corpus and embeddings with different chunk boundaries. |
-| `rebuild-chunks` | Rechunks and embeds the extracted corpus into a new Milvus collection at the original overlap. | Missing support could depend on chunk size, and the recursive MaaS/Milvus kit has a complete extracted corpus. |
+| `rebuild-chunks` | Rechunks into a new Milvus collection, scaling the parent’s overlap fraction within 15–20%. | Missing support could depend on chunk size, and the recursive MaaS/Milvus kit has a complete extracted corpus. |
+| `context-compression-control` | Disables the agentic context-overflow fallback. | Offered only when a scored saved conversation for that parent records an overflow fallback. A context overflow rejects the challenger. |
+| `metadata-header` | Prepends the document and available heading after retrieval. When heading metadata is absent, matching distinctive source text at both ends can identify a Docling section. | Titles or file provenance could distinguish similar passages. Adds input tokens and no model call. |
+| `stack-winners` | Combines two eligible, complementary single changes from the same parent. | Each must gain at least 0.01 over its parent and its partner on a different question. A header stack must fit without an overflow fallback on both passes. |
 | `stop` | Ends the search and lets the worker evaluate the best eligible result. | The evidence and earlier trials give no reason to test another change. |
+
+Before each proposal the worker enumerates remaining parent/action/value choices, including general prompt
+instructions. Rejected proposals get a reason and the remaining menu. Three consecutive failures stop the search
+without spending another trial. Evidence routing covers every scored question and counts missing reference wording
+in reader passages, raw retrieval, ranks beyond the cutoff through 30, and the extracted corpus. A lexical miss
+or a possible paraphrase needs review. The diagnostic sets aside phrases seen in at least three and 10% of 128-word corpus windows, and phrases made entirely of already-seen or common words. Shared document-title terms are common when at least two titles are available. Missing telemetry is recorded as unknown. References and judge prose stay
+outside the proposal prompt.
 
 The optimizer aims for three distinct trials when justified and has **five slots total**,
 shared across all parents. Each fresh rebuild costs a full corpus embedding
@@ -79,7 +106,7 @@ The reader tools add one generation-model call per nonempty retrieval. The repor
 extra calls, changed retrievals and elapsed time. For borrowed collections the worker
 checks the live schema, dimension and row count. Rebuilds require Milvus create, insert,
 read and drop access. The worker cleans up rejected rebuilds and retains the collection
-referenced by a returned kit, including a provisional kit. Serving that kit requires
+referenced by the returned kit. Serving that kit requires
 continued access to its collection. [Tool selection](auto_analyzer/optimizer.py) ·
 [Rebuild rules](auto_analyzer/rebuild_policy.py)
 
@@ -87,34 +114,33 @@ continued access to its collection. [Tool selection](auto_analyzer/optimizer.py)
 
 | Measured outcome | Final task's `starter_kit/starter_kit.zip` |
 | --- | --- |
-| Eligible challenger improves on development **and** separate validation | The upgraded kit with the measured change, ready to build and deploy. |
-| Eligible development winner, no holdout supplied | The original kit. The report ZIP also contains `provisional-starter_kit.zip` for inspection. |
+| Eligible challenger improves on the first pass **and** the confirmation replay | The upgraded kit with the measured change, ready to build and deploy. |
 | No eligible development gain, or the finalist fails to improve on validation | The original kit. The report records the attempted changes and their results. |
 
-Development selects the change. The separate benchmark checks whether its gain carries
-over to new questions before it replaces the deployable kit. For `source-passages`, the
+Development selects the change. Confirmation measures whether its gain repeats on the
+experiment benchmark. Performance on unseen questions remains unmeasured. For `source-passages`, the
 questions that actually received repaired passages must also improve on average on each
-split. For the two reader tools, at least one retrieval must actually change on each
-evaluated split.
+pass. For the two reader tools, at least one retrieval must actually change on each
+pass.
 
 ### Where to see what helped
 
 | Open | What you can see or do |
 | --- | --- |
-| **Publish results → Show details** | Inspect each attempted change, its rationale, paired scores when measured, skipped trials and the final decision. |
-| **Results** leaderboard | Original rows show archived experiment scores. A promoted upgrade appears alongside them, ranked by its fresh development score. |
-| **Post-analysis leaderboard** | Appears after promotion. Compare the upgrade and its fresh parent on identical development and validation questions. **Try this pattern** opens the upgraded configuration in the playground. |
+| **Auto-analysis → View report** | Read the original leaderboard and the sampled Ragas diagnosis seen by the agent. Compare faithfulness and context recall, inspect weak spots, and see which changes the evidence suggests. Download `auto_analysis_html/auto-analysis.html` to share it. |
+| **Post-analysis report → View report** | See which parent and tool the agent picked for each trial and why. The chart shows gains and losses against fresh baselines. Expand a trial for individual metrics and question counts. The final decision identifies the returned kit, including when all trials fell short. Download `post_analysis_html/post-analysis.html` to share it. |
+| **Results** leaderboard | Original rows show archived experiment scores. A promoted upgrade appears alongside them, ranked by its fresh development score. Select **Try this pattern** on that row to open it in the playground. |
 | `leaderboard` artifact (HTML) | Open the standalone ranking of exported patterns and all scored development trials, including challengers that did not qualify. |
-| `analysis_report` artifact (ZIP) | Open `tune-*/report.md` for the human-readable trial history. Alongside it, `report.json` records the decision, `patterns/*/agent_config.json` records each trial configuration, and `development-*.json` and `validation-*.json` contain per-question results for measured runs. |
+| `analysis_report` artifact (ZIP) | Open `tune-*/diagnosis/ragas-report.md` for the pre-trial diagnosis and `tune-*/report.md` for what the agent tried. The diagnosis folder includes the structured report and measured facts. Trial configurations, per-question results and the final decision sit alongside the trial history. |
 | `component_status/component_status.json` | KFP reads `report.json` and publishes the stage details here. A promotion includes the changed setting, paired scores and starter-kit key for the dashboard. |
 
 A download named simply `analysis_report` is the ZIP itself. From its directory, read the
 Markdown directly with `unzip -p analysis_report 'tune-*/report.md' | less`. The ZIP
 keeps the report, its linked configurations and the underlying evidence together after
 the sandbox has been deleted.
-[Dashboard and artifact details](docs/kfp-experiment-step.md#post-analysis-leaderboard)
+[Dashboard and artifact details](docs/kfp-experiment-step.md#upgraded-patterns-in-results)
 
-**Example from a promoted run.** In Summit run `1048e597-f7cd-4494-b4bb-50c6c20c1e0c`,
+**Historical example using the previous holdout workflow.** In Summit run `1048e597-f7cd-4494-b4bb-50c6c20c1e0c`,
 some weak answers lacked reference wording in their retrieved passages. Trial 2 tested
 whether larger recursive chunks would capture more context. It rebuilt PatternA's Milvus
 collection with chunk size **256 → 512** at the same overlap of **32**. It earned the
@@ -135,8 +161,7 @@ shipped and the challenger was provisional, see the [earlier PatternA run](#summ
    to inspect the leaderboard, parent eligibility and the winner’s offline diagnosis.
 2. For a live OpenShell run, configure the winner's collection and model endpoints,
    build the launcher and run `uv run --python 3.12 components/optimizer/cluster.py run`.
-   Supply `ANALYZER_VALIDATION_BENCHMARK` as a local file to evaluate a development
-   winner on separate questions. For direct CLI use, `tune --autonomous` enables agent
+   For direct CLI use, `uv run --group ragas auto-analyzer tune --autonomous` enables agent
    selection. To isolate a change, use `tune --trial` with `answer-completeness`,
    `source-passages`, `select-evidence`, `rerank-shortlist` or `rebuild-chunks`.
 3. Open `tune-*/report.md` and `leaderboard.html` in the collected results. The
@@ -169,10 +194,8 @@ passages led to three regressions and seven ties.
 
 This run had no holdout. The final task published the original PatternA ZIP
 byte-for-byte in its `starter_kit` artifact. The `analysis_report` ZIP contains
-`provisional-starter_kit.zip` for inspecting the repair. To evaluate a candidate
-for deployment on a new run, set `ANALYZER_VALIDATION_KEY` to a previously
-unused benchmark for this corpus in the experiment's test-data bucket.
-[Submit an experiment with validation](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
+`provisional-starter_kit.zip` for inspecting the repair. New runs confirm gains on the exported benchmark.
+[Submit a new experiment](docs/kfp-experiment-step.md#submit-and-check-one-experiment)
 
 ## What happened on the Summit export
 
@@ -282,8 +305,8 @@ the API manual describes the proposed metadata lookup.
 ## Generate a diagnostic report
 
 For a model-written diagnosis of a downloaded export, use the standalone
-command below. The KFP task runs `auto-analyzer tune --autonomous` directly
-on the experiment artifacts and writes its own trial reports.
+command below. The KFP launcher runs the diagnosis automatically and sends the resulting report
+and experiment artifacts to `tune --autonomous` inside OpenShell.
 
 ```bash
 uv sync --locked

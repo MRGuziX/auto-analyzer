@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from . import agent_trials, source_kit
 from .passage_boundaries import inspect_boundaries
+from .selection import stack_options
 from .rebuild_policy import trial_offers
 from .tuning import make_plan, validate_benchmark
 
@@ -94,5 +95,8 @@ def parent_offers(parents, report):
             offers.pop(agent_trials.REBUILD, None)
         if plan.get("source_repair"):
             offers[source_kit.TRIAL] = [True]
-        options[name] = (config, dict(plan, agent_tools=offers, rebuild_rule=rule))
+        stacks = stack_options(name, report)
+        if stacks:
+            offers[agent_trials.STACK] = list(stacks)
+        options[name] = (config, dict(plan, agent_tools=offers, rebuild_rule=rule, stacks=stacks))
     return options

@@ -19,6 +19,29 @@ PARAMETERS = ("chunk_size", "chunk_overlap", "number_of_chunks")
 SETTING_SECTIONS = ("chunking", "embedding", "retrieval", "generation", "agentic")
 
 
+CONFIG_PATHS = {
+    "chunking": ("chunk_size", "chunk_overlap", "include_metadata"),
+    "retrieval": ("number_of_chunks", "ranker_alpha", "ranker_strategy", "search_mode"),
+    "agentic": ("enable_context_compression",),
+    "generation": ("context_template_text", "model_id"),
+    "embedding": ("model_id",),
+}
+
+
+def config_facts(candidates):
+    fields = {}
+    for section, keys in CONFIG_PATHS.items():
+        for key in keys:
+            values = {c.name: c.settings.get(section, {}).get(key) for c in sorted(candidates, key=lambda c: c.name)}
+            missing = sorted(c.name for c in candidates if key not in c.settings.get(section, {}))
+            recorded = [v for k, v in values.items() if k not in missing]
+            differs = bool(recorded) and (bool(missing) or any(v != recorded[0] for v in recorded))
+            fields[f"{section}.{key}"] = {"values": values, "differs": differs}
+            if missing:
+                fields[f"{section}.{key}"]["unrecorded"] = missing
+    return fields
+
+
 def metric_value(example: Example, objective: tuple[str, str]) -> float | None:
     return next((m.score for m in example.row.metrics if (m.name, m.evaluator) == objective), None)
 

@@ -15,7 +15,7 @@ def case(key, reference, passage, document="gold"):
 
 def test_followup_sizes_require_observed_development_passages():
     plan = {"agent_tools": {REBUILD: [128, 256, 1024]}, "parent_chunking": {"chunk_size": 512, "chunk_overlap": 32},
-            "milvus_layouts": {"collection": {"pattern": "Sibling", "chunking": {"chunk_size": 1024, "chunk_overlap": 32}}}}
+            "milvus_layouts": {"collection": {"pattern": "Sibling", "chunking": {"chunk_size": 1024, "chunk_overlap": 154}}}}
     parent = [case("A", "pilot workshops", "unrelated"), case("B", "key rotation", "Weekly key rotation."),
               case("C", "fleet capacity", "unrelated"), case("D", "lab schedule", "unrelated"),
               case("E", "cache policy", "cache policy", "other")]

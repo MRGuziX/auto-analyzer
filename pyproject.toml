@@ -21,6 +21,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["auto_analyzer"]
 
+[tool.setuptools.package-data]
+auto_analyzer = ["prompt.txt"]
+
 [dependency-groups]
 dev = [
     "pytest==9.0.3",

@@ -48,7 +48,10 @@ def load_settings(env_file: Path) -> Settings:
         raise ConfigurationError("--env-file must name a dotenv file")
     values = dict(dotenv_values(env_file, interpolate=False)) if env_file.is_file() else {}
     values.update(os.environ)
+    return settings_from_values(values)
 
+
+def settings_from_values(values) -> Settings:
     def get(name, default=""):
         return (values.get(name) or default).strip()
 

@@ -6,6 +6,19 @@ from auto_analyzer.artifacts import load_bundle
 from auto_analyzer.diagnostics import compute_facts
 
 
+@pytest.fixture
+def offline_ragas(monkeypatch):
+    from auto_analyzer import ragas, ragas_report
+    from test_ragas import FakeMetric
+
+    metrics = [FakeMetric("faithfulness", .4), FakeMetric("context_recall", .9)]
+    monkeypatch.setattr(ragas, "_build_components", lambda settings: (object(), metrics, "test"))
+
+    def unavailable(*args):
+        raise ragas_report.LLMError("Mock explanation unavailable")
+    monkeypatch.setattr(ragas_report, "explain", unavailable)
+
+
 @pytest.fixture(autouse=True)
 def isolate_analysis_options(monkeypatch):
     monkeypatch.setenv("ANALYZER_COMPARE_RUNS", "false")

@@ -1,9 +1,14 @@
 **
+!pyproject.toml
+!uv.lock
 !auto_analyzer/
 !auto_analyzer/*.py
+!auto_analyzer/prompt.txt
 !components/
 !components/optimizer/
 !components/optimizer/Containerfile
 !components/optimizer/launcher.py
 !components/optimizer/worker.py
 !components/optimizer/kfp_artifacts.py
+!components/optimizer/stage_reports.py
+!components/optimizer/stage_reports.css

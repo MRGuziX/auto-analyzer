@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from .artifacts import Bundle
 from .config import Settings
+from .diagnostics import config_facts
 from .report import ReportError, validate_analysis
 from .schemas import Analysis, RunFacts
 
@@ -57,7 +58,7 @@ def prepare_prompt(facts: RunFacts, max_chars: int):
     payload = {
         "objective": {"name": facts.objective, "evaluator": facts.objective_evaluator,
                       "direction": facts.objective_direction},
-        "shared_candidate_settings": shared, "candidates": candidates,
+        "config_facts": config_facts(facts.candidates), "shared_candidate_settings": shared, "candidates": candidates,
         "facts": [{"id": fact.id, "observation": fact.observation,
                    "values": ({"candidate": fact.values["candidate"]}
                               if "settings" in fact.values else fact.values)} for fact in facts.facts

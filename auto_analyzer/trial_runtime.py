@@ -1,7 +1,9 @@
 """Run with the exported kit runtime so inference and scoring use its dependencies."""
 
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from functools import partial
+from unittest.mock import patch
 import hashlib
 from importlib.metadata import version
 import json
@@ -168,11 +170,30 @@ def _agent(config, check_layout=False):
 
 
 def _generate(agent, question, source_usage=None):
-    result = agent.generate(question)
+    raw = []
+    # Installed reader/source adapters wrap the original Milvus retriever.
+    retriever = getattr(agent.retriever, "original", agent.retriever)
+    original = retriever.retrieve
+
+    def capture(query, **kwargs):
+        hits = original(query, **kwargs)
+        raw.append({"query": query, "passages": [hit.text for hit in hits]})
+        return hits
+
+    # Install only on this private evaluation instance; preserve any kit adapter.
+    with patch.object(retriever, "retrieve", capture):
+        try:
+            result = agent.generate(question)
+        except Exception as exc:
+            if getattr(agent, "_is_context_overflow", lambda _: False)(exc):
+                raise UnavailableLayout("Reader request exceeded the model context limit") from exc
+            raise
     chunks = result["reference_documents"]
     if source_usage is not None:
         source_usage.append(sum(c.metadata.get("source_passage_completed") is True for c in chunks))
-    return dict(answer=result["answer"], contexts=[c.text for c in chunks],
+    conversation = result.get("conversation") or {}
+    return dict(retrieval_trace={"raw": raw, "compression_used": conversation.get("context_compression_fallback"),
+                                 "reader": [c.text for c in chunks]}, answer=result["answer"], contexts=[c.text for c in chunks],
                 context_ids=[c.metadata["document_id"] for c in chunks])
 
 
@@ -193,13 +214,76 @@ def score(rows):
     return means, per_question
 
 
+@contextmanager
+def meter_generation(agent, requested_seed):
+    """Meter successful synchronous OpenAI chat calls without retaining messages or credentials."""
+    endpoint = agent.foundation_model.client.chat.completions
+    endpoints = [endpoint, getattr(getattr(agent, "chat_model", None), "client", None)]
+    totals = {"chat_calls": 0, "metered_calls": 0, "input_tokens": 0, "output_tokens": 0, "seeded_calls": 0}
+    def metered(create):
+        def call(*args, **kwargs):
+            result = create(*args, **kwargs)
+            totals["chat_calls"] += 1
+            totals["seeded_calls"] += int(kwargs.get("seed") == requested_seed)
+            usage = getattr(result, "usage", None)
+            if usage and usage.prompt_tokens is not None and usage.completion_tokens is not None:
+                totals["metered_calls"] += 1
+                totals["input_tokens"] += usage.prompt_tokens
+                totals["output_tokens"] += usage.completion_tokens
+            return result
+        return call
+
+    with ExitStack() as patches:
+        seen = set()
+        for resource in endpoints:
+            if resource is not None and id(resource) not in seen and hasattr(resource, "create"):
+                patches.enter_context(patch.object(resource, "create", metered(resource.create)))
+                seen.add(id(resource))
+        yield totals
+
+
 def evaluate_rows(rows, config=None, check_layout=False):
     source_usage = []
     generation_seconds = None
+    seed = None
+    cost = seed_status = None
     if config is not None:
         agent = _agent(config, check_layout)
+        seed = int(os.environ.get("ANALYZER_EVALUATION_SEED", "42"))
+        model = agent.foundation_model
+        unseeded = model.chat
+        def set_seed(value):
+            if getattr(agent, "chat_model", None) is not None:
+                agent.chat_model.seed = value
+            model.chat = unseeded if value is None else partial(unseeded, seed=value)
+        set_seed(seed)
         start = perf_counter()
-        rows = [dict(row, **_generate(agent, row["question"], source_usage)) for row in rows]
+        generated = []
+        requested_seed = seed
+        with meter_generation(agent, requested_seed) as cost:
+            for row in rows:
+                try:
+                    prediction = _generate(agent, row["question"], source_usage)
+                except Exception as exc:
+                    # Some OpenAI-compatible MaaS servers reject seed. Only retry an explicit
+                    # unsupported-parameter response; preserve other service failures.
+                    detail = str(exc).casefold()
+                    if (seed is None or getattr(exc, "status_code", None) not in (400, 422)
+                            or "seed" not in detail or not any(term in detail for term in
+                                ("unsupported", "not supported", "not allowed", "not permitted", "unknown", "unrecognized"))):
+                        raise
+                    seed = None
+                    set_seed(None)
+                    prediction = _generate(agent, row["question"], source_usage)
+                generated.append(dict(row, evaluation_seed=seed, **prediction))
+        if seed is None:
+            seed_status = f"MaaS rejected seed {requested_seed}; fallback to unseeded generation."
+        elif cost["seeded_calls"] == cost["chat_calls"] and cost["chat_calls"]:
+            seed_status = f"MaaS accepted seed {requested_seed} on all {cost['chat_calls']} observed chat calls."
+        else:
+            seed_status = (f"Seed {requested_seed} requested; observed on {cost['seeded_calls']} of "
+                           f"{cost['chat_calls']} successful chat calls. Full seed coverage unverified.")
+        rows = generated
         generation_seconds = round(perf_counter() - start, 3)
     means, by_question = score(rows)
     cases = [dict(row, scores=by_question[row["question_id"]]) for row in rows]
@@ -208,7 +292,7 @@ def evaluate_rows(rows, config=None, check_layout=False):
     usage = {}
     if config is not None and hasattr(agent.retriever, "applied"):
         usage = {"model_calls": agent.retriever.calls, "changed_retrievals": agent.retriever.applied}
-    return {"means": means, "cases": cases, "generation_seconds": generation_seconds, "passage_tool_usage": usage,
+    return {"means": means, "cases": cases, "generation_usage": cost, "evaluation_seed": seed, "seed_status": seed_status, "generation_seconds": generation_seconds, "passage_tool_usage": usage,
             "versions": {p: version(p) for p in ("ai4rag", "unitxt")}}
 
 
@@ -218,7 +302,11 @@ if __name__ == "__main__":
     request, result = map(Path, sys.argv[1:])
     try:
         job = json.loads(request.read_text())
-        if "operation" in job:
+        if job.get("operation") == "probe":
+            agent = _agent(Path(job["parent"]), check_layout=True)
+            scores = {q: [h.text for h in agent.retriever.retrieve(q, number_of_chunks=30)]
+                      for q in job["queries"]}
+        elif "operation" in job:
             scores = manage_index(job)
         else:
             scores = evaluate_rows(job["rows"], Path(job["config"]) if job["config"] else None, job.get("check_layout", False))

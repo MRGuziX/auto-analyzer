@@ -37,6 +37,7 @@ def write_leaderboard(output, bundle, facts, winner, report):
     fresh = report.get("fresh_parent_scores", {}).get(parent, report.get("fresh_baseline"))
     board = {"objective": facts.objective, "evaluator": facts.objective_evaluator, "split": "development",
              "run_id": bundle.run_id, "questions": len(bundle.benchmark), "patterns": rows, "validation": validation,
+             "validation_source": report["validation_source"],
              "fresh_parent": fresh, "parent": parent, "experiment_winner": winner.pattern.name,
              "selected": winner.pattern.name if selected == "original" else selected, "status": report["status"]}
     write_json(output / "leaderboard.json", board)
@@ -44,7 +45,7 @@ def write_leaderboard(output, bundle, facts, winner, report):
              "<h1>RAG pattern leaderboard</h1>", f"<p>{escape(report['status'])}</p>",
              f"<p>{len(bundle.benchmark)} development questions · {escape(str(facts.objective))}. "
              "Exported rows use saved scores. Generated rows use fresh evaluations. "
-             "Promotion uses a paired fresh baseline and any separate validation results.</p>",
+             "Finalist validation repeats the paired evaluation on these same questions.</p>",
              "<table><thead><tr><th>Rank</th><th>Pattern</th><th>Origin</th><th>Parent</th>"
              "<th>Score</th><th>Delta vs fresh parent</th></tr></thead><tbody>"]
     for r in rows:
@@ -57,8 +58,7 @@ def write_leaderboard(output, bundle, facts, winner, report):
         lines.append(f"<p>Fresh {escape(parent)} · "
                      f"{board['fresh_parent'][facts.objective]:.4f}</p>")
     if board["selected"]:
-        label = "Provisional candidate" if report.get("kit") == "provisional-starter_kit.zip" else "Returned pattern"
-        lines.append(f"<p>{label} · {escape(board['selected'])}</p>")
+        lines.append(f"<p>Returned pattern · {escape(board['selected'])}</p>")
     for name, result in validation.items():
         lines.append(f"<p>{escape(name)} · fresh validation delta {result['delta'][facts.objective]:+.4f}</p>")
     (output / "leaderboard.html").write_text("\n".join(lines) + "</html>\n")

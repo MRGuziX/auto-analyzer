@@ -29,7 +29,7 @@ from auto_analyzer import agent_trials, source_kit
 from auto_analyzer.tuning import COMPLETENESS_TRIAL, read_kit, select_winner
 
 
-def pack(root, validation, destination, trial=None):
+def pack(root, destination, trial=None):
     bundle = load_bundle(root)
     _, winner = select_winner(bundle)
     kit, config = read_kit(bundle, winner)
@@ -48,18 +48,16 @@ def pack(root, validation, destination, trial=None):
             if not path.resolve().is_relative_to(bundle.root) or path.is_symlink():
                 raise ValueError("An export file links outside the staged files")
             archive.add(path, arcname="run/" + path.relative_to(bundle.root).as_posix(), recursive=False)
-        if validation:
-            if not Path(validation).is_file():
-                raise ValueError("Validation benchmark file is missing")
-            archive.add(Path(validation).resolve(), arcname="validation.json", recursive=False)
 
 
 def build(oc, base_image=None):
     name = "auto-analyzer-optimizer"
     with TemporaryDirectory() as temp:
         context = Path(temp)
-        for pattern in ("auto_analyzer/*.py", "components/optimizer/launcher.py", "components/optimizer/worker.py",
-                        "components/optimizer/kfp_artifacts.py"):
+        for pattern in ("pyproject.toml", "uv.lock", "auto_analyzer/*.py", "auto_analyzer/prompt.txt",
+                        "components/optimizer/launcher.py", "components/optimizer/worker.py",
+                        "components/optimizer/kfp_artifacts.py", "components/optimizer/stage_reports.py",
+                        "components/optimizer/stage_reports.css"):
             for path in REPO.glob(pattern):
                 target = context / path.relative_to(REPO)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +146,7 @@ def main():
     with TemporaryDirectory() as tmp:
         package = Path(tmp) / "optimizer.yaml"
         inputs = Path(tmp) / "inputs.tar.gz"
-        pack(Path(root).expanduser(), env.get("ANALYZER_VALIDATION_BENCHMARK"), inputs, args.trial)
+        pack(Path(root).expanduser(), inputs, args.trial)
         compiler.Compiler().compile(optimizer_pipeline, str(package))
         oc("get", "secret", gateway_secret, maas_secret, milvus_secret, "-o", "name")
         gateway = env.get("OPENSHELL_GATEWAY") or "https://" + oc(

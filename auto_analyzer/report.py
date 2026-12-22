@@ -30,9 +30,17 @@ def validate_analysis(analysis: Analysis, facts: RunFacts, bundle: Bundle,
         raise ReportError(
             "Finding/action references contain IDs not supplied in the prompt: " + ", ".join(invalid_refs)
         )
-    for item in [*analysis.what_worked, *analysis.needs_attention, *analysis.next_experiments]:
-        if not item.refs:
-            continue
+    # Configuration observations are rendered directly from the export. Reject free-form
+    # setting comparisons in findings even if their cited example is valid.
+    import re
+    settings_words = (r"chunks?|passages?|retrieval depth|overlap|alpha|weight|search mode|"
+                      r"context compression|metadata|context template|model ids?|number_of_chunks|chunk_size")
+    comparison_words = r"few(?:er|est)|more|less|least|larger|smaller|higher|lower|shorter|longer|most|only|\d+"
+    for item in [*analysis.what_worked, *analysis.needs_attention]:
+        prose = " ".join(str(getattr(item, key, "") or "") for key in ("title", "observation", "hypothesis"))
+        if (re.search(rf"\b(?:{settings_words})\b", prose, re.I)
+                and re.search(rf"\b(?:{comparison_words})\b", prose, re.I)):
+            raise ReportError("Use measured outcomes in findings. Configuration comparisons are rendered from structured facts.")
     candidates = {candidate.name: candidate for candidate in facts.candidates}
     for change in analysis.next_experiments:
         if change.action != "compare_parameter":
@@ -178,11 +186,13 @@ def _comparison_considerations(comparison: RunComparison) -> list[str]:
     return actions
 
 
-def render_markdown(facts: RunFacts, output: Path, analysis: Analysis | None = None) -> str:
+def render_markdown(facts: RunFacts, output: Path, analysis: Analysis | None = None, *, portable=False) -> str:
     artifacts = {artifact.id: artifact for artifact in facts.artifacts}
 
     def source(ref):
         artifact = artifacts[ref.artifact_id]
+        if portable:
+            return f"{_text(artifact.path)} `{_text(ref.pointer or '/')}`"
         target = Path(facts.artifact_root) / artifact.path
         relative = quote(Path(os.path.relpath(target, output)).as_posix(), safe="/.")
         return f"[{_text(artifact.path)}](<{relative}>) `{_text(ref.pointer or '/')}`"
@@ -193,6 +203,7 @@ def render_markdown(facts: RunFacts, output: Path, analysis: Analysis | None = N
     lines = ["# AutoRAG run analysis", "",
              f"Run: {_text(facts.run_id or Path(facts.artifact_root).name)}", "",
              "Mode: LLM explanation; semantic judgments need review." if analysis else
+             "Mode: measured Ragas diagnostics." if facts.ragas else
              "Mode: facts only. No model was called and no semantic diagnosis was generated.", "",
              "## Candidate comparison", ""]
     if facts.candidates:

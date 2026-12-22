@@ -1,5 +1,6 @@
 """Bridge the producer's KFP artifacts to the existing OpenShell worker."""
 
+from io import BytesIO
 import json
 from pathlib import PurePosixPath
 import shutil
@@ -7,7 +8,8 @@ import tarfile
 from zipfile import ZipFile
 
 
-def pack_inputs(destination, *, patterns, kit, benchmark, documents, extraction, search, stage_map, validation=None):
+def pack_inputs(destination, *, patterns, kit, benchmark, documents, extraction, search, stage_map, statuses=(),
+                composite_promotion=False):
     """Stage only the inputs consumed by the analyzer, retaining the producer's directory layout."""
     descriptor = documents / "documents_descriptor.json"
     optimization = "run/rag-templates-optimization/input/"
@@ -24,6 +26,20 @@ def pack_inputs(destination, *, patterns, kit, benchmark, documents, extraction,
         add(search, "run/search-space-preparation/input/search_space_report", search.parent)
         add(stage_map / "component_stage_map.json",
             "run/publish-component-stage-map/input/component_stage_map/component_stage_map.json", stage_map)
+        # Older compiled KFP components can only publish a single section.field.
+        manifest = json.dumps({"composite_promotion": composite_promotion}).encode()
+        member = tarfile.TarInfo("run/analyzer_publisher.json")
+        member.size = len(manifest)
+        archive.addfile(member, BytesIO(manifest))
+        seen_status = set()
+        for path in statuses:
+            file = path / "component_status.json" if path.is_dir() else path
+            component = json.loads(file.read_text())["component_id"]
+            if not isinstance(component, str) or not component.replace("_", "").replace("-", "").isalnum():
+                raise ValueError("Invalid upstream component ID")
+            if component not in seen_status:
+                add(file, f"run/{component}/input/component_status/component_status.json", file.parent)
+                seen_status.add(component)
         for path in sorted(patterns.iterdir()):
             if path.is_dir():
                 for name in ("pattern.json", "evaluation_results.json", "conversations.json"):
@@ -36,8 +52,6 @@ def pack_inputs(destination, *, patterns, kit, benchmark, documents, extraction,
             path = extraction / relative
             if path.is_file() and path.stat().st_size <= 32 * 1024 * 1024:
                 add(path, "run/text-extraction/input/extracted_text/" + relative.as_posix(), extraction)
-        if validation is not None:
-            add(validation, "validation.json", validation.parent)
 
 
 def publish_results(results, parent_kit, kit_output, leaderboard_output):

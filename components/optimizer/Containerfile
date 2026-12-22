@@ -1,9 +1,19 @@
 ARG CLI_IMAGE=quay.io/rhoai/odh-openshell-cli-rhel9@sha256:c242e1dda1085687eac1b4fb18d40fe05ee1cbf29d3f9e43152c4714d4b41342
 ARG BASE_IMAGE=registry.access.redhat.com/ubi9/python-312
 FROM ${CLI_IMAGE} AS cli
+FROM registry.access.redhat.com/ubi9/python-312 AS diagnostics
+USER 0
+WORKDIR /tmp/diagnostics
+COPY pyproject.toml uv.lock ./
+ENV UV_PYTHON_INSTALL_DIR=/opt/ragas/python UV_PROJECT_ENVIRONMENT=/opt/ragas/venv UV_LINK_MODE=copy
+RUN python3 -m pip install --no-cache-dir uv==0.10.8 && \
+    uv sync --locked --managed-python --python 3.13.12 --no-cache --no-dev --group ragas --no-install-project && \
+    chmod -R a+rX /opt/ragas
 FROM ${BASE_IMAGE}
 COPY --from=cli /usr/local/bin/openshell /usr/local/bin/openshell
+COPY --from=diagnostics /opt/ragas /opt/ragas
 WORKDIR /opt/optimizer
-COPY auto_analyzer/*.py auto_analyzer/
+COPY auto_analyzer/*.py auto_analyzer/prompt.txt auto_analyzer/
 COPY components/optimizer/launcher.py components/optimizer/worker.py components/optimizer/kfp_artifacts.py ./
+COPY components/optimizer/stage_reports.py components/optimizer/stage_reports.css ./
 ENTRYPOINT ["python3", "/opt/optimizer/launcher.py"]

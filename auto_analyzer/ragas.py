@@ -147,13 +147,13 @@ def evaluate_ragas(
         if (recall and recall.mean is not None and recall.mean >= 0.8
                 and faithfulness and faithfulness.mean is not None and faithfulness.mean <= 0.5):
             diagnostics.append(
-                f"{candidate}: retrieved passages often contain expected information, but generated answers are weakly supported; investigate generation or evaluation before chunking."
+                f"{candidate}: sampled passages cover expected information but the sampled answers are weakly supported; investigate generation or evaluation before chunking."
             )
         faithfulness_summary = faithfulness
         if (faithfulness_summary and faithfulness_summary.difference_from_exported is not None
-                and abs(faithfulness_summary.difference_from_exported) >= 0.25):
+                and round(faithfulness_summary.difference_from_exported, 4) != 0):
             diagnostics.append(
-                f"{candidate}: Ragas faithfulness differs from exported Unitxt faithfulness by {faithfulness_summary.difference_from_exported:.3f}; review evaluator calibration."
+                f"{candidate}: sampled Ragas faithfulness differs from full-run Unitxt faithfulness by {faithfulness_summary.difference_from_exported:.3f}; sample coverage and evaluator differences can both affect this gap."
             )
 
     limitations = [

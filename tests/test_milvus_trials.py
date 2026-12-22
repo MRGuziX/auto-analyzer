@@ -74,10 +74,12 @@ def test_optimizer_only_accepts_applicable_milvus_controls():
 
 
 @pytest.mark.parametrize("missing", [None, "development", "validation"])
+@pytest.mark.usefixtures("offline_ragas")
 def test_trials_budget_and_borrowed_kit_through_publication(tmp_path, missing):
     root = tmp_path / "run"
     paths, archive, config = layout_run(root)
     saved = json.loads((paths / "Winner/evaluation_results.json").read_text())
+    calls = []
     validation_calls = []
     def runner(kit, temp, values):
         def run(rows, path):
@@ -85,7 +87,8 @@ def test_trials_budget_and_borrowed_kit_through_publication(tmp_path, missing):
                 return {"means": dict(overall_score=.5, context_correctness=.5, faithfulness=1., answer_correctness=0.),
                         "cases": [dict(r, scores={m["name"]: m["score"] for m in s["metrics"]})
                                   for r, s in zip(rows, saved, strict=True)]}
-            is_validation = rows[0]["question"] == "Validation question?"
+            is_validation = path.stem in calls
+            calls.append(path.stem)
             if is_validation:
                 validation_calls.append(path.stem)
             candidate = json.loads(path.read_text())
@@ -106,8 +109,7 @@ def test_trials_budget_and_borrowed_kit_through_publication(tmp_path, missing):
             assert "missing" in decisions[0]["skipped"]
         return validate_action(dict(action=kind, value=value, reason="Test the parent"), cfg, depths, decisions,
                                plan["milvus_layouts"])
-    report = tune(root, tmp_path / "out", dict(MILVUS_URI="test", MAAS_BASE_URL="test",
-                  ANALYZER_VALIDATION_BENCHMARK=str(tmp_path / "pool.json")), runner_factory=runner, decide=choose)
+    report = tune(root, tmp_path / "out", dict(MILVUS_URI="test", MAAS_BASE_URL="https://example.test"), runner_factory=runner, decide=choose)
     assert len(report["trials"]) == MAX_TRIALS == 5 and "budget" in report["stop_reason"]
     published = next((tmp_path / "out").rglob(report["kit"]))
     assert validation_calls == ([] if missing == "development" else ["original", "trial-1"])

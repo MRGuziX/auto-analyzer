@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 PYTHON = "/usr/bin/python3.12"
 REMOTE = "/sandbox/optimizer"
@@ -63,7 +63,34 @@ def endpoint(uri):
     return {"host": parsed.hostname, "port": parsed.port or (443 if parsed.scheme == "https" else 80), "tls": "skip"}
 
 
+def failure_status(results, values):
+    """Read only the optimizer's status, without dumping requests, reports or runtime logs."""
+    try:
+        with ZipFile(results) as archive:
+            reports = [p for p in archive.namelist() if p.endswith("/report.json")]
+            if len(reports) != 1:
+                return ""
+            report = json.loads(archive.read(reports[0]))
+    except (OSError, BadZipFile, ValueError):
+        return ""
+    status = report.get("status") if isinstance(report, dict) else None
+    if not isinstance(status, str) or not status.strip():
+        return ""
+    for key in ("MAAS_API_KEY", "MILVUS_TOKEN", "MILVUS_CA_CERT"):
+        if values.get(key):
+            status = status.replace(values[key], "[redacted]")
+    return " ".join(status.split())[:1500]
+
+
 def optimize(cli, name, image, values, files, settings, source=SOURCE, trial="autonomous"):
+    inputs = [files / "inputs.tar.gz"]
+    if trial == "autonomous":
+        print("Diagnosing the exported leaderboard with Ragas", flush=True)
+        diagnosis = settings / "ragas-report.zip"
+        subprocess.run(["/opt/ragas/venv/bin/python", "-E", "-m", "auto_analyzer.ragas_report", inputs[0], diagnosis],
+                       cwd=source, env=dict(os.environ, MAAS_BASE_URL=values["MAAS_BASE_URL"],
+                                            MAAS_API_KEY=values["MAAS_API_KEY"]), check=True)
+        inputs.append(diagnosis)
     # Keep the default filesystem/process restrictions. Replace network grants with the two runtime endpoints.
     policy_path = settings / "policy.json"
     print(f"OpenShell sandbox {name}", flush=True)
@@ -83,7 +110,7 @@ def optimize(cli, name, image, values, files, settings, source=SOURCE, trial="au
         with ZipFile(code, "w") as archive:
             for module in (source / "auto_analyzer").glob("*.py"):
                 archive.write(module, "auto_analyzer/" + module.name)
-        for path in (source / "worker.py", code, files / "inputs.tar.gz"):
+        for path in (source / "worker.py", code, *inputs):
             with path.open("rb") as src, tempfile.TemporaryFile() as encoded:
                 digest = hashlib.file_digest(src, "sha256").hexdigest()
                 src.seek(0)
@@ -109,7 +136,11 @@ def optimize(cli, name, image, values, files, settings, source=SOURCE, trial="au
                             raise ValueError("Result archive failed its integrity check")
                     dest.replace(files / "results.zip")
         if result.returncode:
-            raise RuntimeError(f"Optimizer failed in the sandbox (exit {result.returncode})")
+            message = f"Optimizer failed in the sandbox (exit {result.returncode})"
+            status = failure_status(files / "results.zip", values) if downloaded else ""
+            if status:
+                message += f". Last recorded optimizer status: {status}"
+            raise RuntimeError(message)
         if not downloaded:
             raise RuntimeError("Could not download the optimizer result archive")
         with ZipFile(files / "results.zip") as archive:
@@ -120,6 +151,9 @@ def optimize(cli, name, image, values, files, settings, source=SOURCE, trial="au
             folder = reports[0].rsplit("/", 1)[0]
             for item in ("leaderboard.json", "leaderboard.html", report["kit"]):
                 archive.getinfo(f"{folder}/{item}")
+            if trial == "autonomous":
+                for item in ("ragas-report.json", "ragas-report.md", "facts.json"):
+                    archive.getinfo(f"{folder}/diagnosis/{item}")
             return report["plan"]["pattern"] if report["selected"] == "original" else report["selected"]
     finally:
         cli("sandbox", "delete", name)
